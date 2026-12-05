@@ -550,3 +550,124 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
 export function dataScript(radar: RadarData): string {
   return `window.RADAR=${JSON.stringify(radar)};\n`;
 }
+
+// ---------------------------------------------------------------------------
+// Board summary helpers.
+//
+// These read only the finished board — the ranked rows buildBoard hands
+// back — and boil it down to the handful of numbers a reader wants
+// first: how much value the board claims in total, where that value
+// concentrates, and which categories dominate it. Nothing here changes
+// a row, a rank, or an implied value; the summary is a view over the
+// board, computed after scoring, so the board itself is untouched.
+// ---------------------------------------------------------------------------
+
+// One row of the finished board, whatever buildBoard returns.
+export type RadarBoardRow = ReturnType<typeof buildBoard>[number];
+
+// The headline numbers for a finished board.
+export interface BoardSummary {
+  // Rows on the board, in rank order.
+  totalRows: number;
+  // Sum of every row's implied value, in dollars.
+  totalImpliedUsd: number;
+  // Implied value of the top-ranked row.
+  topImpliedUsd: number;
+  // Middle implied value across the board.
+  medianImpliedUsd: number;
+  // Rows claiming at least $100M of implied value.
+  rowsAbove100m: number;
+  // Category with the most rows, and how many rows it has.
+  topCategory: string;
+  topCategoryRows: number;
+  // How many distinct categories appear on the board.
+  categoryCount: number;
+}
+
+// One category's share of the board.
+export interface CategoryTotal {
+  category: string;
+  rows: number;
+  totalImpliedUsd: number;
+}
+
+// Short human form of a dollar amount: 598421239 becomes "$598.4M",
+// 692786 becomes "$692.8K", and anything under a thousand is shown whole.
+export function formatUsd(value: number): string {
+  if (!Number.isFinite(value)) return "$0";
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${sign}$${(abs / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return `${sign}$${Math.round(abs)}`;
+}
+
+// Rank the categories on the board by their total implied value,
+// most valuable first, keeping only the first `limit` entries.
+export function topCategories(
+  board: RadarBoardRow[],
+  limit = 5,
+): CategoryTotal[] {
+  const byCategory = new Map<string, CategoryTotal>();
+  for (const row of board) {
+    const category = row.category || "Uncategorized";
+    const found = byCategory.get(category);
+    if (found) {
+      found.rows += 1;
+      found.totalImpliedUsd += row.implied_value_usd;
+    } else {
+      byCategory.set(category, {
+        category,
+        rows: 1,
+        totalImpliedUsd: row.implied_value_usd,
+      });
+    }
+  }
+  return [...byCategory.values()]
+    .sort((a, b) => b.totalImpliedUsd - a.totalImpliedUsd)
+    .slice(0, Math.max(0, limit));
+}
+
+// Headline numbers for a finished board. The board is ranked by implied
+// value, highest first, so the first row is the top row and the median
+// comes from the sorted implied values.
+export function summarizeBoard(board: RadarBoardRow[]): BoardSummary {
+  const totalRows = board.length;
+  let totalImpliedUsd = 0;
+  let rowsAbove100m = 0;
+  const categoryRows = new Map<string, number>();
+  const impliedValues: number[] = [];
+  for (const row of board) {
+    totalImpliedUsd += row.implied_value_usd;
+    impliedValues.push(row.implied_value_usd);
+    if (row.implied_value_usd >= 100_000_000) rowsAbove100m += 1;
+    categoryRows.set(row.category, (categoryRows.get(row.category) ?? 0) + 1);
+  }
+  impliedValues.sort((a, b) => a - b);
+  const middle = Math.floor(impliedValues.length / 2);
+  const medianImpliedUsd =
+    impliedValues.length === 0
+      ? 0
+      : impliedValues.length % 2 === 1
+        ? impliedValues[middle]
+        : (impliedValues[middle - 1] + impliedValues[middle]) / 2;
+  let topCategory = "";
+  let topCategoryRows = 0;
+  for (const [category, rows] of categoryRows) {
+    if (rows > topCategoryRows) {
+      topCategory = category;
+      topCategoryRows = rows;
+    }
+  }
+  return {
+    totalRows,
+    totalImpliedUsd,
+    topImpliedUsd: board.length > 0 ? board[0].implied_value_usd : 0,
+    medianImpliedUsd,
+    rowsAbove100m,
+    topCategory,
+    topCategoryRows,
+    categoryCount: categoryRows.size,
+  };
+}
