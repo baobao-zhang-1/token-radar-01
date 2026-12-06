@@ -149,23 +149,14 @@ tbody tr[data-selected="true"] { background: rgba(232, 179, 75, 0.1); }
 .steps b { display: block; font-weight: 500; }
 .cost { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
 
-/* Radar-4: the launched protocols a multiple stands on, as one compact
-   list: a name and its market-cap-to-TVL ratio, nothing more, so the
-   evidence fits the detail panel without pushing the farm plan away. */
 .peers { margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-1); font-size: 13px; }
 .peers li { display: flex; justify-content: space-between; gap: var(--step-3); }
 .peers li b { font-weight: 500; }
 .peers li .num { color: var(--muted); white-space: nowrap; }
 
-/* Radar-4: the detail panel is tall — factor breakdown, peer evidence
-   and seven farm steps — so its sections sit closer together and the
-   steps pack tighter, keeping the whole plan in one frame. */
 .detail .detail-section { margin-top: var(--step-4); padding-top: var(--step-3); }
 .detail .steps { gap: var(--step-2); }
 
-/* Radar-4: the factor breakdown runs in two columns inside the detail
-   panel, so the nine factors take five rows instead of nine and the
-   farm plan below them fits in the frame. */
 .detail .equation { grid-template-columns: 1fr 1fr; column-gap: var(--step-5); }
 .detail .equation > div:last-child { grid-column: 1 / -1; }
 
@@ -180,8 +171,8 @@ tbody tr[data-selected="true"] { background: rgba(232, 179, 75, 0.1); }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 
-/* Radar-5: integrity strip, ledger, evidence, scatter, compare, verdicts. */
 .integrity { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-2); margin-bottom: var(--step-4); }
+.kpi-note { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 0; }
 .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: var(--step-3); }
 .kpi span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .kpi b { font-family: var(--font-num); font-size: 14px; font-weight: 600; color: var(--positive); overflow-wrap: anywhere; }
