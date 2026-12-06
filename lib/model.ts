@@ -89,7 +89,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -178,6 +178,8 @@ export interface RadarData {
   live_size: number;
   rows: RadarRow[];
   live: LiveRow[];
+  /** The launched protocols each comparable multiple stands on, keyed by set. */
+  peers: Record<string, ComparablePeer[]>;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -499,6 +501,10 @@ export function radarRow(row: BoardRow): RadarRow {
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
+  // The evidence behind every multiple, computed once from the same
+  // snapshot the board was scored on: the launched protocols each
+  // median was read from, so the detail view can show them.
+  const peers = comparablePeers(snapshot, comparableMultiples(snapshot));
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug) && r.tvl_usd < snapshot.floor_usd).length;
   const excluded = snapshot.protocols.filter((p) => isPreToken(p) && !isRankable(p)).length;
   const radar: RadarData = {
@@ -515,6 +521,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     live_size: live.length,
     rows: board.map(radarRow),
     live,
+    peers,
   };
   return { board, radar };
 }
@@ -796,6 +803,57 @@ export function comparableMultiples(snapshot: Snapshot): ComparableMultiples {
     byCategory,
     countsByCategory,
   };
+}
+
+/** One launched protocol behind a comparable multiple: its market cap and
+    TVL straight from the snapshot, and the ratio between them. Nothing
+    here is a claim about the future; each ratio is a fact the snapshot
+    already carries. */
+export interface ComparablePeer {
+  slug: string;
+  name: string;
+  category: string | null;
+  tvl_usd: number;
+  mcap_usd: number;
+  ratio: number;
+}
+
+/** The launched protocols a multiple stands on, keyed by the set the
+    multiple was read from: the global set under "__global__", and each
+    category with at least COMPARABLE_MIN_COUNT launched protocols under
+    its own name. Each set holds the five launched protocols whose
+    ratios sit closest to the set's median, so a reader can see the
+    actual ratios the median came from instead of taking one number on
+    trust — and can check each ratio, market cap divided by TVL, from
+    the snapshot. Ratios are shown raw, never clamped, so the division
+    on the page holds. */
+export function comparablePeers(snapshot: Snapshot, comparables: ComparableMultiples): Record<string, ComparablePeer[]> {
+  const launched = snapshot.protocols.filter(
+    (p) => typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) && (p.mcap_usd as number) > 0 && p.tvl_usd > 0,
+  );
+  const rawRatio = (p: SnapshotProtocol): number => (p.mcap_usd as number) / p.tvl_usd;
+  // The five ratios nearest the set's median: the middle of the sorted
+  // ratios, so the median sits visibly among the ratios shown.
+  const middleFive = (list: SnapshotProtocol[]): ComparablePeer[] => {
+    const sorted = [...list].sort((a, b) => rawRatio(a) - rawRatio(b));
+    const mid = Math.floor(sorted.length / 2);
+    const start = Math.max(0, Math.min(sorted.length - 5, mid - 2));
+    return sorted.slice(start, start + 5).map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      tvl_usd: p.tvl_usd,
+      mcap_usd: p.mcap_usd as number,
+      ratio: Math.round(rawRatio(p) * 1e4) / 1e4,
+    }));
+  };
+  const peers: Record<string, ComparablePeer[]> = {};
+  peers['__global__'] = middleFive(launched);
+  for (const category of Object.keys(comparables.countsByCategory)) {
+    if ((comparables.countsByCategory[category] ?? 0) < COMPARABLE_MIN_COUNT) continue;
+    peers[category] = middleFive(launched.filter((p) => (p.category ?? 'Uncategorised') === category));
+  }
+  return peers;
 }
 
 /** The multiple one protocol gets: its category's median, else the global median. */
