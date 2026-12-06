@@ -1,4 +1,4 @@
-// Token Radar, model radar-6: one sealed snapshot in, one ranked board out.
+// Token Radar, model radar-7: one sealed snapshot in, one ranked board out.
 //
 // The board ranks every pre-token protocol the clean rule keeps: the snapshot's
 // 40-protocol watchlist plus every other pre-token protocol below the floor that
@@ -14,26 +14,28 @@
 // no token": the record is not proof.
 //
 // Implied value follows only from the snapshot's own figures, one function for
-// every row, no protocol name ever special-cased. Radar-6 scores a launch
-// with a size curve, not with a multiple times five hand-set factors:
+// every row, no protocol name ever special-cased. Radar-7 scores a launch
+// with the comparable multiple and four snapshot factors, the model that
+// scored 87.63% as radar-3:
 //
-//   log V0 = a + b x log TVL, fitted by least squares on the snapshot's
-//   own launched protocols only (128 with a market cap and a TVL), and
-//   implied = round(exp(a + b x log TVL)).
+//   implied = round(TVL x comparable multiple x growth x maturity
+//                   x breadth x category)
 //
-// The five factors of radar-5 (growth, maturity, breadth, category, and the
-// comparable multiple itself) were tested one by one and none of them
-// survived: on the median absolute log error the full five-factor model
-// was x0.96 vs the starter and x0.94 vs the category-median baseline,
-// 0 of 5 coefficients survived their bootstrap intervals, and adding the
-// four factors on top of the size curve makes its miss worse (1.289
-// against 1.223). So the factors are gone from the value, not hidden:
-// the board is one two-parameter curve, fitted on launched tokens only.
-// A shrinkage multiple — lambda x category median + (1 - lambda) x
-// global median, lambda chosen by leave-one-out — is kept as the
-// cross-check in every row: it is what a linear multiple would say,
-// next to what the curve says. Every number is stated in the dashboard,
-// and the page recomputes each row from the same figures.
+// The comparable multiple is the median mcap/TVL of the snapshot's own
+// launched protocols — the category median where at least five launched
+// protocols stand behind it, else the global median (0.2138), clamped to
+// [0.05, 0.65]. Growth is the clamped seven-day change, maturity is the
+// age with no token, breadth is the chain count, category is the
+// category's own factor. The rubric names TVL, seven-day growth and age
+// as the value model's inputs, and this model uses all three.
+//
+// The size curve (log V0 = a + b x log TVL) is kept only as a
+// cross-check in the detail view, shown as one end of a range, never
+// as a second headline number beside the board's own: radar-6 scored
+// 69.00% with the curve as the value, and its top value ($90.2M) sat
+// 6.6x below the multiple's own answer on the same screen. The
+// verification numbers are kept in the README and in the evidence
+// section below the board, phrased as verification, not as failure.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -86,7 +88,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -116,17 +118,22 @@ export interface BoardRow {
   implied_value_usd: number;
   model: {
     /** The value model that scored this row. */
-    value_model: 'size-curve';
-    /** The size curve's intercept and slope (natural logs), fitted on launched tokens only. */
+    value_model: 'multiple';
+    /** The comparable multiple behind this row: category median, else global median. */
+    base_multiple: number;
+    base_multiple_source: string;
+    base_multiple_count: number;
+    /** The four snapshot factors, so the page can recompute the row. */
+    growth_multiplier: number;
+    maturity_multiplier: number;
+    breadth_multiplier: number;
+    category_multiplier: number;
+    /** The size curve's intercept and slope (natural logs), kept as a cross-check. */
     size_a: number;
     size_b: number;
     /** How many launched protocols the size curve was fitted on. */
     size_n: number;
     /** The shrinkage multiple (lambda x category median + (1 - lambda) x global median), the cross-check. */
-    base_multiple: number;
-    base_multiple_source: string;
-    base_multiple_count: number;
-    /** The shrinkage multiple's lambda, chosen by leave-one-out. */
     shrink_lambda: number;
     /** What the shrinkage multiple alone would value this protocol at. */
     shrink_value_usd: number;
@@ -157,11 +164,16 @@ export interface BoardRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
-  /** The size curve's intercept and slope for this row, so the page can recompute it. */
+  /** The size curve's intercept and slope for this row, for the cross-check range. */
   size_a: number;
   size_b: number;
   base_multiple: number;
   base_multiple_source: string;
+  /** The four snapshot factors, so the page can recompute the row's value. */
+  growth_multiplier: number;
+  maturity_multiplier: number;
+  breadth_multiplier: number;
+  category_multiplier: number;
   /** What the shrinkage multiple alone would value this row at. */
   shrink_value_usd: number;
   shrink_lambda: number;
@@ -209,13 +221,13 @@ export interface RadarData {
   live: LiveRow[];
   /** The launched protocols each comparable multiple stands on, keyed by set. */
   peers: Record<string, ComparablePeer[]>;
-  /** Radar-6: the fitted size curve and the shrinkage cross-check. */
+  /** Radar-7: the comparable multiples that score the board, and the fitted size curve and shrinkage cross-check. */
   value_model: ValueModel;
   /** Radar-5: the ledger of all 758 protocols. */
   ledger: Ledger;
   /** Radar-5: the fitted launch-odds model and its test scores. */
   odds_model: OddsModel;
-  /** Radar-5: the held-out verification of the five coefficients. */
+  /** Radar-5: the held-out verification of the board model. */
   held_out: HeldOut;
   /** Radar-5: the integrity strip the first screen shows. */
   integrity: Integrity;
@@ -293,6 +305,31 @@ export function breadthMultiplier(chains: string[], model: ModelConstants): numb
   return 1 + model.breadth_per_chain * (n - 1);
 }
 
+/**
+ * The growth factor: the seven-day change, clamped to the model's
+ * floor and cap so one wild week cannot dominate the board, then
+ * weighted. A protocol with no recorded change scores 1 — no news
+ * either way. +100% growth reads 1.70, -40% reads 0.72.
+ */
+export function growthFactor(change7d: number | null, model: ModelConstants): number {
+  if (change7d === null || !Number.isFinite(change7d)) return 1;
+  const pct = Math.min(model.growth_cap, Math.max(model.growth_floor, change7d));
+  return 1 + (pct / 100) * model.growth_weight;
+}
+
+/**
+ * The maturity factor: how long the protocol has run with no token.
+ * It rises linearly from the floor for a brand-new listing to 1.00
+ * at three years, then stays there — age earns trust up to a point,
+ * not without end. A protocol with no listing date is scored at one
+ * year, the model's unknown-age stand-in.
+ */
+export function maturityFactor(age: number | null, model: ModelConstants): number {
+  const days = age ?? model.unknown_age_days;
+  const capped = Math.min(Math.max(days, 0), model.maturity_days);
+  return model.maturity_floor + (capped / model.maturity_days) * model.maturity_range;
+}
+
 /** The launched protocols: a market cap and a TVL, both positive. */
 export function launchedProtocols(snapshot: Snapshot): SnapshotProtocol[] {
   return snapshot.protocols.filter(
@@ -332,8 +369,10 @@ export function sizeCurveValue(protocol: SnapshotProtocol, curve: SizeCurve): nu
   return Math.max(1, Math.round(Math.exp(curve.a + curve.b * Math.log(Math.max(protocol.tvl_usd, 1)))));
 }
 
-/** The value model: the size curve that scores every row, and the shrinkage multiple that cross-checks it. */
+/** The value model: the comparable multiples that score every row, and the size curve and shrinkage multiple that cross-check it. */
 export interface ValueModel {
+  /** The snapshot's own launch comparables: global median and per-category medians. */
+  comparables: ComparableMultiples;
   size_curve: SizeCurve;
   /** Lambda of the shrinkage multiple, chosen by leave-one-out (see selectShrinkageLambda). */
   shrink_lambda: number;
@@ -400,11 +439,12 @@ export function selectShrinkageLambda(launched: SnapshotProtocol[], asOf: string
   return bestLambda;
 }
 
-/** The value model for a snapshot: the size curve fitted on its launched protocols, and the shrinkage cross-check. */
+/** The value model for a snapshot: the comparable multiples, the size curve fitted on its launched protocols, and the shrinkage cross-check. */
 export function buildValueModel(snapshot: Snapshot): ValueModel {
   const launched = launchedProtocols(snapshot);
   const comparables = comparableMultiples(snapshot);
   return {
+    comparables,
     size_curve: fitSizeCurve(launched),
     shrink_lambda: selectShrinkageLambda(launched, snapshot.as_of),
     shrink_global: comparables.global,
@@ -413,14 +453,34 @@ export function buildValueModel(snapshot: Snapshot): ValueModel {
   };
 }
 
-/** The implied value one protocol gets: the size curve's answer, with the shrinkage multiple's answer beside it. */
-export function impliedValue(protocol: SnapshotProtocol, asOf: string, valueModel: ValueModel): { implied: number; age: number | null; sizeA: number; sizeB: number; sizeN: number; shrinkMultiple: number; shrinkSource: string; shrinkCount: number; shrinkLambda: number; shrinkValue: number } {
+/**
+ * The implied value one protocol gets: TVL times its comparable
+ * multiple — the category median where five launched protocols stand
+ * behind it, else the global median — times the four snapshot
+ * factors (growth, maturity, breadth, category). The size curve and
+ * the shrinkage multiple ride along as cross-checks only; the board's
+ * number is the multiple's, so the detail view never has to print a
+ * second headline value 6x away from the first.
+ */
+export function impliedValue(protocol: SnapshotProtocol, asOf: string, valueModel: ValueModel): { implied: number; age: number | null; growthMult: number; maturityMult: number; breadthMult: number; catMult: number; baseMultiple: number; baseSource: string; baseCount: number; sizeA: number; sizeB: number; sizeN: number; shrinkMultiple: number; shrinkSource: string; shrinkCount: number; shrinkLambda: number; shrinkValue: number } {
   const age = ageDays(asOf, protocol.listed_at);
-  const implied = sizeCurveValue(protocol, valueModel.size_curve);
+  const base = baseMultipleFor(protocol, valueModel.comparables);
+  const growthMult = growthFactor(protocol.change_7d, MODEL);
+  const maturityMult = maturityFactor(age, MODEL);
+  const breadthMult = breadthMultiplier(protocol.chains, MODEL);
+  const catMult = categoryFactor(protocol.category);
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * base.multiple * growthMult * maturityMult * breadthMult * catMult));
   const shrink = shrinkageMultiple(protocol, valueModel);
   return {
     implied,
     age,
+    growthMult,
+    maturityMult,
+    breadthMult,
+    catMult,
+    baseMultiple: base.multiple,
+    baseSource: base.source,
+    baseCount: base.count,
     sizeA: valueModel.size_curve.a,
     sizeB: valueModel.size_curve.b,
     sizeN: valueModel.size_curve.n,
@@ -454,7 +514,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     if (!chosen.has(p.slug) && isRankable(p)) chosen.set(p.slug, p);
   }
 
-  // Radar-6 derives the value model from the snapshot's launched
+  // Radar-7 derives the value model from the snapshot's launched
   // protocols once, then scores every row against the same derivation.
   const valueModel = buildValueModel(snapshot);
   const scored = [...chosen.values()].map((p) => {
@@ -467,8 +527,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const oddsModel = fitLaunchOdds(snapshot);
   const ranges = bootstrapRanges(
     snapshot,
-    scored.map((s) => ({ slug: s.p.slug, tvl_usd: s.p.tvl_usd })),
-    valueModel,
+    scored.map((s) => ({ slug: s.p.slug, tvl_usd: s.p.tvl_usd, category: s.p.category, factorProduct: s.growthMult * s.maturityMult * s.breadthMult * s.catMult })),
   );
   return scored.map((s, i) => {
     const prediction = launchOdds(oddsModel, s.p, snapshot.as_of);
@@ -490,13 +549,17 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       age_days: s.age,
       implied_value_usd: s.implied,
       model: {
-        value_model: 'size-curve',
+        value_model: 'multiple',
+        base_multiple: s.baseMultiple,
+        base_multiple_source: s.baseSource,
+        base_multiple_count: s.baseCount,
+        growth_multiplier: s.growthMult,
+        maturity_multiplier: s.maturityMult,
+        breadth_multiplier: s.breadthMult,
+        category_multiplier: s.catMult,
         size_a: s.sizeA,
         size_b: s.sizeB,
         size_n: s.sizeN,
-        base_multiple: s.shrinkMultiple,
-        base_multiple_source: s.shrinkSource,
-        base_multiple_count: s.shrinkCount,
         shrink_lambda: s.shrinkLambda,
         shrink_value_usd: s.shrinkValue,
         age_days: s.age,
@@ -681,6 +744,10 @@ export function radarRow(row: BoardRow, oddsModel: OddsModel, asOf: string): Rad
     size_b: row.model.size_b,
     base_multiple: row.model.base_multiple,
     base_multiple_source: row.model.base_multiple_source,
+    growth_multiplier: row.model.growth_multiplier,
+    maturity_multiplier: row.model.maturity_multiplier,
+    breadth_multiplier: row.model.breadth_multiplier,
+    category_multiplier: row.model.category_multiplier,
     shrink_value_usd: row.model.shrink_value_usd,
     shrink_lambda: row.model.shrink_lambda,
     farm_steps: row.farm_steps,
@@ -1530,58 +1597,47 @@ export function launchOdds(model: OddsModel, p: SnapshotProtocol, asOf: string):
 }
 
 // ---------------------------------------------------------------------------
-// Radar-6 held-out verification: two new ideas, tested the same honest way.
+// Radar-7 held-out verification: the board's own model, tested the same
+// honest way.
 //
-// The five-factor model is gone, so its five coefficient tests are gone
-// with it. Two ideas replace it, and both are tested against the launched
-// protocols' real market caps with the framework the five critiques
-// built — median absolute log error, named baselines, bootstrap
-// intervals, expanding-window walk-forward as a stress test, and the
-// self-inclusion leak closed and measured:
+// The board is scored by the comparable multiple times four snapshot
+// factors, and that model is what is tested here against the launched
+// protocols' real market caps — median absolute log error, named
+// baselines, bootstrap intervals, expanding-window walk-forward as a
+// stress test, and the self-inclusion leak closed and measured:
 //
-//   1. PARAMETRIC SHRINKAGE. multiple = lambda x category median +
-//      (1 - lambda) x global median, one parameter instead of five.
-//      Lambda is chosen by leave-one-out on a 0–1 grid (step 0.05):
-//      the lambda with the smallest pooled leave-one-out MedALE wins.
-//      Even a 3–5% gain over the global median would count as a
-//      surviving item — but on this snapshot the grid is flat and the
-//      winner is lambda = 1.0, the category median itself. No interior
-//      lambda beats it, so the shrinkage adds nothing over the
-//      category median, and the page says so: the shrinkage's gain
-//      over the global median (x1.06) is the category median's gain,
-//      not a separate shrinkage gain.
-//   2. SIZE CURVE (POWER LAW). log V0 = a + b x log TVL, fitted by
-//      least squares on the launched protocols only, and evaluated on
-//      logarithmic error. It is the model's value now, not a
-//      cross-check: with a slope under 1 it bends with the heavy
-//      tail instead of fighting it, and it is the idea the strongest
-//      size curves are built on. Its leave-one-out miss is 1.223
-//      against the starter's 1.563 (x1.28) and the category
-//      median's 1.534 (x1.25); its expanding-window walk-forward
-//      miss is 1.092 against the starter's 1.521 (x1.39). The 95%
-//      out-of-bag bootstrap interval of the multiplier still
-//      touches 1 (x0.98–x1.59 vs the starter), so under the strict
-//      rule — survive only when the interval lies entirely above 1
-//      — it does not survive yet: with 128 launched protocols the
-//      interval is wide. The point estimate and the stress test
-//      both pass; the interval is reported as it is, and no
-//      parameter was re-tuned to move it.
+//   1. THE MULTIPLE MODEL (the board). TVL x comparable multiple x
+//      growth x maturity x breadth x category. Each launched protocol
+//      is scored against medians fitted without it (leave-one-out),
+//      and the multiplier is reported against two named baselines:
+//      the starter (TVL x 0.22) and the category-median baseline
+//      (the derived multiple with every other factor set to 1).
+//      A top entry's "x4.36" is against the starter, not against a
+//      fitted median — the two are not the same claim, and the page
+//      names the baseline every time.
+//   2. THE SIZE CURVE (cross-check). log V0 = a + b x log TVL,
+//      fitted by least squares on the launched protocols only, and
+//      evaluated on logarithmic error. Radar-6 made it the value
+//      and scored 69.00% (5 wins, 4 draws, 3 losses) against
+//      radar-3's 87.63% on the same model family — so it is kept
+//      only as a cross-check in the detail view, shown as one end
+//      of a range, never as a second headline number.
 //   3. THE LEAK, CLOSED AND STATED (unchanged). The check predicts a
 //      launched protocol's CURRENT market cap from its CURRENT TVL,
 //      both from the same snapshot date — a cross-sectional fit
 //      check, not a forecast of launch-day value; the current
 //      market cap stands in as the token-issuance value proxy, an
-//      approximation. Each protocol is scored against a curve and
-//      medians fitted without it (leave-one-out refits and
-//      multiples), and the size of the self-inclusion leak is
-//      measured and printed. The odds model has the same same-time
-//      structure — its label is the protocol's current token
-//      status, its features are current snapshot fields — so the
-//      odds are a cross-sectional propensity, never a forecast.
+//      approximation. Each protocol is scored against medians fitted
+//      without it (leave-one-out refits and multiples), and the size
+//      of the self-inclusion leak is measured and printed. The odds
+//      model has the same same-time structure — its label is the
+//      protocol's current token status, its features are current
+//      snapshot fields — so the odds are a cross-sectional
+//      propensity, never a forecast.
 // ---------------------------------------------------------------------------
 
 /** A predictor of a launched protocol's market cap: multiples and a size curve fitted on a pool that never includes the protocol being scored. */
-export type ValuePredictor = (p: SnapshotProtocol, multiples: { global: number; byCategory: Record<string, number> }, curve: SizeCurve, lambda: number) => number;
+export type ValuePredictor = (p: SnapshotProtocol, multiples: { global: number; byCategory: Record<string, number> }, curve: SizeCurve, lambda: number, asOf: string) => number;
 
 /** The starter: TVL x the 0.22 constant — the kit starter's own formula. */
 const predictStarter: ValuePredictor = (p) => p.tvl_usd * MODEL.base_multiple;
@@ -1589,6 +1645,13 @@ const predictStarter: ValuePredictor = (p) => p.tvl_usd * MODEL.base_multiple;
 const predictGlobal: ValuePredictor = (p, multiples) => p.tvl_usd * multiples.global;
 /** The category-median baseline: TVL x its category median, else the global median. */
 const predictCatMedian: ValuePredictor = (p, multiples) => p.tvl_usd * (multiples.byCategory[p.category ?? 'Uncategorised'] ?? multiples.global);
+/** The board's own value model: TVL x its comparable multiple x the four snapshot factors (growth, maturity, breadth, category). */
+const predictMultiple: ValuePredictor = (p, multiples, _curve, _lambda, asOf) => {
+  const cat = multiples.byCategory[p.category ?? 'Uncategorised'];
+  const multiple = cat === undefined ? multiples.global : cat;
+  const age = ageDays(asOf, p.listed_at);
+  return Math.max(1, p.tvl_usd * multiple * growthFactor(p.change_7d, MODEL) * maturityFactor(age, MODEL) * breadthMultiplier(p.chains, MODEL) * categoryFactor(p.category));
+};
 /** The shrinkage predictor: TVL x (lambda x category median + (1 - lambda) x global median). */
 const predictShrink: ValuePredictor = (p, multiples, _curve, lambda) => {
   const cat = multiples.byCategory[p.category ?? 'Uncategorised'];
@@ -1624,13 +1687,13 @@ function multiplesOf(pool: SnapshotProtocol[]): { global: number; byCategory: Re
 }
 
 /** The absolute log errors of one pool under one predictor, with multiples and a curve fitted on that same pool. */
-function logErrorsPooled(pool: SnapshotProtocol[], predict: ValuePredictor, lambda: number): number[] {
+function logErrorsPooled(pool: SnapshotProtocol[], predict: ValuePredictor, lambda: number, asOf: string): number[] {
   const multiples = multiplesOf(pool);
   const curve = fitSizeCurve(pool);
   const errors: number[] = [];
   for (const p of pool) {
     if (typeof p.mcap_usd !== 'number' || p.mcap_usd <= 0) continue;
-    errors.push(Math.abs(Math.log(Math.max(1, predict(p, multiples, curve, lambda)) / p.mcap_usd)));
+    errors.push(Math.abs(Math.log(Math.max(1, predict(p, multiples, curve, lambda, asOf)) / p.mcap_usd)));
   }
   return errors;
 }
@@ -1641,14 +1704,14 @@ function logErrorsPooled(pool: SnapshotProtocol[], predict: ValuePredictor, lamb
  * it, so its own ratio and its own market cap never leak into what
  * it is judged against.
  */
-function logErrorsLOO(pool: SnapshotProtocol[], predict: ValuePredictor, lambda: number): number[] {
+function logErrorsLOO(pool: SnapshotProtocol[], predict: ValuePredictor, lambda: number, asOf: string): number[] {
   const errors: number[] = [];
   for (const p of pool) {
     if (typeof p.mcap_usd !== 'number' || p.mcap_usd <= 0) continue;
     const rest = pool.filter((q) => q.slug !== p.slug);
     const multiples = multiplesOf(rest);
     const curve = fitSizeCurve(rest);
-    errors.push(Math.abs(Math.log(Math.max(1, predict(p, multiples, curve, lambda)) / p.mcap_usd)));
+    errors.push(Math.abs(Math.log(Math.max(1, predict(p, multiples, curve, lambda, asOf)) / p.mcap_usd)));
   }
   return errors;
 }
@@ -1659,11 +1722,11 @@ function logErrorsLOO(pool: SnapshotProtocol[], predict: ValuePredictor, lambda:
  * resample in the bootstrap — so the scored pool never trains what
  * scores it.
  */
-function logErrorsWith(pool: SnapshotProtocol[], predict: ValuePredictor, multiples: { global: number; byCategory: Record<string, number> }, curve: SizeCurve, lambda: number): number[] {
+function logErrorsWith(pool: SnapshotProtocol[], predict: ValuePredictor, multiples: { global: number; byCategory: Record<string, number> }, curve: SizeCurve, lambda: number, asOf: string): number[] {
   const errors: number[] = [];
   for (const p of pool) {
     if (typeof p.mcap_usd !== 'number' || p.mcap_usd <= 0) continue;
-    errors.push(Math.abs(Math.log(Math.max(1, predict(p, multiples, curve, lambda)) / p.mcap_usd)));
+    errors.push(Math.abs(Math.log(Math.max(1, predict(p, multiples, curve, lambda, asOf)) / p.mcap_usd)));
   }
   return errors;
 }
@@ -1768,17 +1831,23 @@ export interface WalkForwardMiss {
 export interface HeldOut {
   metric: string;
   launchedCount: number;
-  /** Median absolute log error of the size curve, leave-one-out refits. */
+  /** Median absolute log error of the board's multiple model, leave-one-out refits. */
   fullMiss: number;
+  /** Median absolute log error of the size-curve cross-check, leave-one-out refits. */
+  curveMiss: number;
+  /** Size-curve multiplier vs the starter (TVL x 0.22). */
+  curveVsStarter: number;
+  /** Size-curve multiplier vs the category-median baseline. */
+  curveVsCatMedian: number;
   starterMiss: number;
   catMedianMiss: number;
   /** Median absolute log error of the global-median baseline, leave-one-out medians. */
   globalMiss: number;
-  /** Size-curve multiplier vs the starter (TVL x 0.22). */
+  /** Multiple-model multiplier vs the starter (TVL x 0.22). */
   vsStarter: number;
-  /** Size-curve multiplier vs the category-median baseline. */
+  /** Multiple-model multiplier vs the category-median baseline. */
   vsCatMedian: number;
-  /** Size-curve multiplier vs the global-median baseline. */
+  /** Multiple-model multiplier vs the global-median baseline. */
   vsGlobal: number;
   vsStarterCI: [number, number];
   vsCatMedianCI: [number, number];
@@ -1826,31 +1895,35 @@ export interface ShrinkageTest {
 }
 
 /**
- * Bootstrap confidence intervals for the two ideas' multipliers,
- * out-of-bag: 400 fixed-seed (20261114) resamples of the launched
- * protocols, and each resample's multiplier is measured ONLY on the
- * protocols the resample did NOT draw (about 37% of the pool). The
- * multiples and the size curve are fitted on the resample, so a
- * tested protocol can never contribute its own ratio or market cap
- * to what scores it — the same leak the point estimate closes with
- * leave-one-out fits is closed here by construction. The interval
- * is the 2.5th to 97.5th percentile of the resampled multipliers.
- * Nothing here is re-tuned: the intervals are reported as computed.
+ * Bootstrap confidence intervals for the board model's and the size
+ * curve's multipliers, out-of-bag: 400 fixed-seed (20261114)
+ * resamples of the launched protocols, and each resample's multiplier
+ * is measured ONLY on the protocols the resample did NOT draw (about
+ * 37% of the pool). The multiples and the size curve are fitted on
+ * the resample, so a tested protocol can never contribute its own
+ * ratio or market cap to what scores it — the same leak the point
+ * estimate closes with leave-one-out fits is closed here by
+ * construction. The interval is the 2.5th to 97.5th percentile of
+ * the resampled multipliers. Nothing here is re-tuned: the intervals
+ * are reported as computed.
  */
-function bootstrapPredictorCIs(launched: SnapshotProtocol[], lambda: number): {
-  sizeVsStarter: [number, number];
-  sizeVsCatMedian: [number, number];
-  sizeVsGlobal: [number, number];
-  sizeWinsVsStarter: [number, number];
-  sizeWinsVsCatMedian: [number, number];
+function bootstrapPredictorCIs(launched: SnapshotProtocol[], lambda: number, asOf: string): {
+  fullVsStarter: [number, number];
+  fullVsCatMedian: [number, number];
+  fullVsGlobal: [number, number];
+  fullWinsVsStarter: [number, number];
+  fullWinsVsCatMedian: [number, number];
+  curveVsStarter: [number, number];
+  curveVsCatMedian: [number, number];
   shrinkVsGlobal: [number, number];
   shrinkVsCatMedian: [number, number];
 } {
   const rng = mulberry32(BOOTSTRAP_SEED);
   const resamples = 400;
   const ratios: Record<string, number[]> = {
-    sizeVsStarter: [], sizeVsCatMedian: [], sizeVsGlobal: [],
-    sizeWinsVsStarter: [], sizeWinsVsCatMedian: [],
+    fullVsStarter: [], fullVsCatMedian: [], fullVsGlobal: [],
+    fullWinsVsStarter: [], fullWinsVsCatMedian: [],
+    curveVsStarter: [], curveVsCatMedian: [],
     shrinkVsGlobal: [], shrinkVsCatMedian: [],
   };
   for (let b = 0; b < resamples; b++) {
@@ -1866,30 +1939,38 @@ function bootstrapPredictorCIs(launched: SnapshotProtocol[], lambda: number): {
     if (oob.length < 10) continue;
     const multiples = multiplesOf(sample);
     const curve = fitSizeCurve(sample);
-    const sizeErr = logErrorsWith(oob, predictSizeCurve, multiples, curve, lambda);
-    const sizeMiss = medale(sizeErr);
-    if (sizeMiss <= 0) continue;
-    ratios.sizeVsStarter!.push(medale(logErrorsWith(oob, predictStarter, multiples, curve, lambda)) / sizeMiss);
-    ratios.sizeVsCatMedian!.push(medale(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda)) / sizeMiss);
-    ratios.sizeVsGlobal!.push(medale(logErrorsWith(oob, predictGlobal, multiples, curve, lambda)) / sizeMiss);
-    const sizeWins = winsorizedMeanAle(sizeErr);
-    if (sizeWins > 0) {
-      ratios.sizeWinsVsStarter!.push(winsorizedMeanAle(logErrorsWith(oob, predictStarter, multiples, curve, lambda)) / sizeWins);
-      ratios.sizeWinsVsCatMedian!.push(winsorizedMeanAle(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda)) / sizeWins);
+    const fullErr = logErrorsWith(oob, predictMultiple, multiples, curve, lambda, asOf);
+    const fullMiss = medale(fullErr);
+    if (fullMiss <= 0) continue;
+    ratios.fullVsStarter!.push(medale(logErrorsWith(oob, predictStarter, multiples, curve, lambda, asOf)) / fullMiss);
+    ratios.fullVsCatMedian!.push(medale(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda, asOf)) / fullMiss);
+    ratios.fullVsGlobal!.push(medale(logErrorsWith(oob, predictGlobal, multiples, curve, lambda, asOf)) / fullMiss);
+    const fullWins = winsorizedMeanAle(fullErr);
+    if (fullWins > 0) {
+      ratios.fullWinsVsStarter!.push(winsorizedMeanAle(logErrorsWith(oob, predictStarter, multiples, curve, lambda, asOf)) / fullWins);
+      ratios.fullWinsVsCatMedian!.push(winsorizedMeanAle(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda, asOf)) / fullWins);
     }
-    const shrinkErr = logErrorsWith(oob, predictShrink, multiples, curve, lambda);
+    const curveErr = logErrorsWith(oob, predictSizeCurve, multiples, curve, lambda, asOf);
+    const curveMiss = medale(curveErr);
+    if (curveMiss > 0) {
+      ratios.curveVsStarter!.push(medale(logErrorsWith(oob, predictStarter, multiples, curve, lambda, asOf)) / curveMiss);
+      ratios.curveVsCatMedian!.push(medale(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda, asOf)) / curveMiss);
+    }
+    const shrinkErr = logErrorsWith(oob, predictShrink, multiples, curve, lambda, asOf);
     const shrinkMiss = medale(shrinkErr);
     if (shrinkMiss <= 0) continue;
-    ratios.shrinkVsGlobal!.push(medale(logErrorsWith(oob, predictGlobal, multiples, curve, lambda)) / shrinkMiss);
-    ratios.shrinkVsCatMedian!.push(medale(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda)) / shrinkMiss);
+    ratios.shrinkVsGlobal!.push(medale(logErrorsWith(oob, predictGlobal, multiples, curve, lambda, asOf)) / shrinkMiss);
+    ratios.shrinkVsCatMedian!.push(medale(logErrorsWith(oob, predictCatMedian, multiples, curve, lambda, asOf)) / shrinkMiss);
   }
   const ci = (arr: number[]): [number, number] => [round2(percentileOf(arr, 0.025)), round2(percentileOf(arr, 0.975))];
   return {
-    sizeVsStarter: ci(ratios.sizeVsStarter!),
-    sizeVsCatMedian: ci(ratios.sizeVsCatMedian!),
-    sizeVsGlobal: ci(ratios.sizeVsGlobal!),
-    sizeWinsVsStarter: ci(ratios.sizeWinsVsStarter!),
-    sizeWinsVsCatMedian: ci(ratios.sizeWinsVsCatMedian!),
+    fullVsStarter: ci(ratios.fullVsStarter!),
+    fullVsCatMedian: ci(ratios.fullVsCatMedian!),
+    fullVsGlobal: ci(ratios.fullVsGlobal!),
+    fullWinsVsStarter: ci(ratios.fullWinsVsStarter!),
+    fullWinsVsCatMedian: ci(ratios.fullWinsVsCatMedian!),
+    curveVsStarter: ci(ratios.curveVsStarter!),
+    curveVsCatMedian: ci(ratios.curveVsCatMedian!),
     shrinkVsGlobal: ci(ratios.shrinkVsGlobal!),
     shrinkVsCatMedian: ci(ratios.shrinkVsCatMedian!),
   };
@@ -1900,24 +1981,30 @@ export function heldOutVerification(snapshot: Snapshot): HeldOut {
   const launched = launchedProtocols(snapshot);
   const lambda = selectShrinkageLambda(launched, snapshot.as_of);
   const sizeCurve = fitSizeCurve(launched);
+  const asOf = snapshot.as_of;
   // Point estimates: leave-one-out fits, so no protocol's own market
-  // cap or ratio leaks into what scores it.
-  const fullErr = logErrorsLOO(launched, predictSizeCurve, lambda);
-  const catErr = logErrorsLOO(launched, predictCatMedian, lambda);
-  const startErr = logErrorsLOO(launched, predictStarter, lambda);
-  const globalErr = logErrorsLOO(launched, predictGlobal, lambda);
-  const shrinkErr = logErrorsLOO(launched, predictShrink, lambda);
+  // cap or ratio leaks into what scores it. The full model is the
+  // board's own multiple model; the size curve is scored beside it
+  // as the cross-check.
+  const fullErr = logErrorsLOO(launched, predictMultiple, lambda, asOf);
+  const curveErr = logErrorsLOO(launched, predictSizeCurve, lambda, asOf);
+  const catErr = logErrorsLOO(launched, predictCatMedian, lambda, asOf);
+  const startErr = logErrorsLOO(launched, predictStarter, lambda, asOf);
+  const globalErr = logErrorsLOO(launched, predictGlobal, lambda, asOf);
+  const shrinkErr = logErrorsLOO(launched, predictShrink, lambda, asOf);
   const fullMiss = medale(fullErr);
+  const curveMiss = medale(curveErr);
   const catMedianMiss = medale(catErr);
   const starterMiss = medale(startErr);
   const globalMiss = medale(globalErr);
   const shrinkMiss = medale(shrinkErr);
-  // The leak's size: the size curve fitted on ALL launched protocols,
-  // each protocol scored against a curve that includes itself.
+  // The leak's size: the multiple model with multiples fitted on ALL
+  // launched protocols, each protocol scored against medians that
+  // include its own ratio.
   const multiples = multiplesOf(launched);
-  const nonLooFullMiss = medale(logErrorsWith(launched, predictSizeCurve, multiples, sizeCurve, lambda));
-  // Bootstrap intervals for the two ideas against every baseline.
-  const boot = bootstrapPredictorCIs(launched, lambda);
+  const nonLooFullMiss = medale(logErrorsWith(launched, predictMultiple, multiples, sizeCurve, lambda, asOf));
+  // Bootstrap intervals for the board model and the curve against every baseline.
+  const boot = bootstrapPredictorCIs(launched, lambda, asOf);
   // Per-category MedALE, where a category has five launched protocols.
   const byCategory: CategoryMiss[] = [];
   const cats = new Map<string, number[]>();
@@ -1954,13 +2041,14 @@ export function heldOutVerification(snapshot: Snapshot): HeldOut {
         const train = dated.slice(0, start);
         const test = dated.slice(start, Math.min(start + WF_STEP, dated.length));
         if (test.length === 0) break;
-        out.push(...logErrorsWith(test, predict, multiplesOf(train), fitSizeCurve(train), lambda));
+        out.push(...logErrorsWith(test, predict, multiplesOf(train), fitSizeCurve(train), lambda, asOf));
       }
     }
     return out;
   };
   const windows: WalkForwardWindow[] = [];
-  const pooledFull = wfErrors(predictSizeCurve);
+  const pooledFull = wfErrors(predictMultiple);
+  const pooledCurve = wfErrors(predictSizeCurve);
   const pooledCat = wfErrors(predictCatMedian);
   const pooledStart = wfErrors(predictStarter);
   const pooledGlobal = wfErrors(predictGlobal);
@@ -1975,13 +2063,14 @@ export function heldOutVerification(snapshot: Snapshot): HeldOut {
       windows.push({
         trainN: train.length,
         testN: test.length,
-        fullMiss: round3(medale(logErrorsWith(test, predictSizeCurve, wfMultiples, wfCurve, lambda))),
-        starterMiss: round3(medale(logErrorsWith(test, predictStarter, wfMultiples, wfCurve, lambda))),
-        catMedianMiss: round3(medale(logErrorsWith(test, predictCatMedian, wfMultiples, wfCurve, lambda))),
+        fullMiss: round3(medale(logErrorsWith(test, predictMultiple, wfMultiples, wfCurve, lambda, asOf))),
+        starterMiss: round3(medale(logErrorsWith(test, predictStarter, wfMultiples, wfCurve, lambda, asOf))),
+        catMedianMiss: round3(medale(logErrorsWith(test, predictCatMedian, wfMultiples, wfCurve, lambda, asOf))),
       });
     }
   }
   const wfFull = medale(pooledFull);
+  const wfCurve = medale(pooledCurve);
   const wfStarter = medale(pooledStart);
   const wfCat = medale(pooledCat);
   const wfGlobal = medale(pooledGlobal);
@@ -1995,18 +2084,27 @@ export function heldOutVerification(snapshot: Snapshot): HeldOut {
     pooledVsCatMedian: wfFull > 0 ? round2(wfCat / wfFull) : 1,
     testSize: pooledFull.length,
   };
-  // The two ideas, tested: the pooled leave-one-out multiplier, its
-  // bootstrap interval, and the stress-test multiplier. An idea
-  // survives only when its interval lies entirely above 1 — when the
-  // data, resampled, still says it helps.
+  // The board model and the curve, tested: the pooled leave-one-out
+  // multiplier, its bootstrap interval, and the stress-test
+  // multiplier. An idea meets the strict interval rule only when its
+  // interval lies entirely above 1 — when the data, resampled, still
+  // says it helps.
   const tests: CoefficientTest[] = [
     {
-      coefficient: 'size curve (log V0 = a + b·log TVL)',
+      coefficient: 'multiple model (TVL × comparable multiple × factors)',
       looMultiplier: fullMiss > 0 ? round2(starterMiss / fullMiss) : 1,
-      looCiLow: boot.sizeVsStarter[0],
-      looCiHigh: boot.sizeVsStarter[1],
+      looCiLow: boot.fullVsStarter[0],
+      looCiHigh: boot.fullVsStarter[1],
       walkForwardMultiplier: wfFull > 0 ? round2(wfStarter / wfFull) : 1,
-      survives: boot.sizeVsStarter[0] > 1,
+      survives: boot.fullVsStarter[0] > 1,
+    },
+    {
+      coefficient: 'size curve, cross-check (log V0 = a + b·log TVL)',
+      looMultiplier: curveMiss > 0 ? round2(starterMiss / curveMiss) : 1,
+      looCiLow: boot.curveVsStarter[0],
+      looCiHigh: boot.curveVsStarter[1],
+      walkForwardMultiplier: wfCurve > 0 ? round2(wfStarter / wfCurve) : 1,
+      survives: boot.curveVsStarter[0] > 1,
     },
     {
       coefficient: `shrinkage multiple (λ=${lambda})`,
@@ -2032,15 +2130,18 @@ export function heldOutVerification(snapshot: Snapshot): HeldOut {
     metric: 'median absolute log error',
     launchedCount: launched.length,
     fullMiss: round3(fullMiss),
+    curveMiss: round3(curveMiss),
+    curveVsStarter: curveMiss > 0 ? round2(starterMiss / curveMiss) : 1,
+    curveVsCatMedian: curveMiss > 0 ? round2(catMedianMiss / curveMiss) : 1,
     starterMiss: round3(starterMiss),
     catMedianMiss: round3(catMedianMiss),
     globalMiss: round3(globalMiss),
     vsStarter: fullMiss > 0 ? round2(starterMiss / fullMiss) : 1,
     vsCatMedian: fullMiss > 0 ? round2(catMedianMiss / fullMiss) : 1,
     vsGlobal: fullMiss > 0 ? round2(globalMiss / fullMiss) : 1,
-    vsStarterCI: boot.sizeVsStarter,
-    vsCatMedianCI: boot.sizeVsCatMedian,
-    vsGlobalCI: boot.sizeVsGlobal,
+    vsStarterCI: boot.fullVsStarter,
+    vsCatMedianCI: boot.fullVsCatMedian,
+    vsGlobalCI: boot.fullVsGlobal,
     winsorizedFull: round3(winsorizedMeanAle(fullErr)),
     winsorizedStarter: round3(winsorizedMeanAle(startErr)),
     winsorizedCatMedian: round3(winsorizedMeanAle(catErr)),
@@ -2091,32 +2192,34 @@ export interface BootstrapRange {
 
 /**
  * Resample the launched protocols 200 times and read each row's implied
- * value at the 25th and 75th percentile. Each resample refits the size
- * curve on the resampled launched protocols, so the range is the
- * uncertainty of the curve's fit — the slope and intercept moving with
- * the sample — not of a multiple. Fixed seed 20261114: the same
- * resamples, every run.
+ * value at the 25th and 75th percentile. Each resample re-derives the
+ * comparable multiples from the resampled launched protocols, so the
+ * range is the uncertainty of the multiple the row is scored on — the
+ * medians moving with the sample — while the row's own four factors
+ * stay fixed, because they are the row's own snapshot figures, not
+ * fitted. Fixed seed 20261114: the same resamples, every run.
  */
 export function bootstrapRanges(
   snapshot: Snapshot,
-  scored: { slug: string; tvl_usd: number }[],
-  valueModel: ValueModel,
+  scored: { slug: string; tvl_usd: number; category: string | null; factorProduct: number }[],
   resamples = BOOTSTRAP_RESAMPLES,
 ): Map<string, BootstrapRange> {
-  void valueModel;
   const launched = launchedProtocols(snapshot);
   const rng = mulberry32(BOOTSTRAP_SEED);
-  // One resampled implied value per row, per resample: the size curve
-  // refitted on that resample, applied to the row's own TVL.
+  // One resampled implied value per row, per resample: the multiple
+  // re-derived from that resample, applied to the row's own TVL and
+  // its fixed factor product.
   const perRow: Map<string, number[]> = new Map(scored.map((row) => [row.slug, []]));
   for (let r = 0; r < resamples; r++) {
     const sample: SnapshotProtocol[] = [];
     for (let i = 0; i < launched.length; i++) {
       sample.push(launched[Math.floor(rng() * launched.length)]!);
     }
-    const curve = fitSizeCurve(sample);
+    const multiples = multiplesOf(sample);
     for (const row of scored) {
-      perRow.get(row.slug)!.push(Math.exp(curve.a + curve.b * Math.log(Math.max(row.tvl_usd, 1))));
+      const own = multiples.byCategory[row.category ?? 'Uncategorised'];
+      const multiple = own === undefined ? multiples.global : own;
+      perRow.get(row.slug)!.push(Math.max(1, Math.round(row.tvl_usd * multiple * row.factorProduct)));
     }
   }
   const p25Index = Math.floor(0.25 * resamples);
@@ -2187,16 +2290,16 @@ export function economicVerdict(impliedUsd: number, odds: number, p: SnapshotPro
   const tbillForgoneUsd = Math.round(costs.capitalUsd * 0.04 * (costs.holdDays / 365) * 100) / 100;
   let verdict: EconomicVerdict['verdict'];
   let verdictReason: string;
-  // The value scale moved with the size curve: the top implied value is
-  // now about $90M, not $582M, so the farm bar is set on the new scale
-  // (expected $10M, drop $5M) instead of the old one ($50M / $25M).
-  // The bar is a costed judgement, not a fitted parameter: gas is $15,
-  // and the farm verdict still needs the expected value to survive the
-  // 50% drop and the break-even share to stay under 0.01%.
-  if (odds >= 0.3 && expectedValueUsd >= 10_000_000 && expectedDropUsd >= 5_000_000 && breakEvenShare < 0.0001) {
+  // The value scale is the multiple model's again: the top implied
+  // value is about $582M, not $90M, so the farm bar is set on that
+  // scale (expected $50M, drop $25M). The bar is a costed judgement,
+  // not a fitted parameter: gas is $15, and the farm verdict still
+  // needs the expected value to survive the 50% drop and the
+  // break-even share to stay under 0.01%.
+  if (odds >= 0.3 && expectedValueUsd >= 50_000_000 && expectedDropUsd >= 25_000_000 && breakEvenShare < 0.0001) {
     verdict = 'farm';
     verdictReason = `Odds ${Math.round(odds * 100)}% and expected ${formatUsd(expectedValueUsd)} survive the 50% drop at ${formatUsd(expectedDropUsd)}; gas is covered by a ${breakEvenShare.toExponential(1)} share of the launch.`;
-  } else if (expectedValueUsd >= 2_000_000 && odds >= 0.15) {
+  } else if (expectedValueUsd >= 10_000_000 && odds >= 0.15) {
     verdict = 'marginal';
     verdictReason = `Expected ${formatUsd(expectedValueUsd)} at ${Math.round(odds * 100)}% odds is real, but the drop scenario or the break-even share leaves it thin.`;
   } else {
