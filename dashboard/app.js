@@ -369,6 +369,27 @@
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
 
+  // Radar-4: the detail view shows the launched protocols the row's
+  // multiple was read from, with each one's market-cap-to-TVL ratio.
+  // A median is only as convincing as the ratios behind it, and every
+  // ratio here can be checked against the snapshot: each is one
+  // launched protocol's market cap divided by its TVL.
+  function peersSection(row) {
+    var key = row.base_multiple_source === 'global median' ? '__global__' : (row.base_multiple_source || '').replace(/ median$/, '');
+    var peers = (DATA.peers && (DATA.peers[key] || DATA.peers['__global__'])) || [];
+    if (!peers.length) return null;
+    return el('section', { class: 'detail-section' },
+      el('h3', { text: 'What the multiple stands on' }),
+      el('p', { class: 'sub', text: 'The five launched protocols whose ratios sit closest to the median. Each ratio is market cap \u00f7 TVL from this same snapshot; the median across the whole set is ' + row.base_multiple + '.' }),
+      el('ul', { class: 'peers' }, peers.map(function (p) {
+        return el('li', null,
+          el('b', { text: p.name }),
+          el('span', { class: 'num', text: 'mcap ' + fmtUsd(p.mcap_usd) + ' \u00f7 TVL ' + fmtUsd(p.tvl_usd) + ' = ' + p.ratio })
+        );
+      }))
+    );
+  }
+
   function openDetail(slug) {
     var row = DATA.rows.filter(function (r) { return r.slug === slug; })[0];
     if (!row) return;
@@ -400,8 +421,10 @@
         el('div', null, el('span', { text: 'Category multiplier' }), el('b', { class: 'num', text: String(row.category_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price, and the protocol records no token: that is what the snapshot says, not proof it has none.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': one function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' An estimate, not a price.' })
     ));
+    var peers = peersSection(row);
+    if (peers) dialog.appendChild(peers);
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
       el('ol', { class: 'steps' }, steps.map(function (s) {
