@@ -53,7 +53,11 @@
     var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
     var breadth = 1 + model.breadth_per_chain * (Math.min(Math.max((row.chains || []).length, 1), model.breadth_max_chains) - 1);
     var cat = categoryFactor(row.category);
-    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * growthMult * maturity * breadth * cat));
+    // Radar-3: each row carries its own base multiple, derived from the
+    // launched protocols in its category; the model's constant is only the
+    // fallback for rows written before radar-3.
+    var base = (row.base_multiple !== null && row.base_multiple !== undefined) ? row.base_multiple : model.base_multiple;
+    return Math.max(1, Math.round(row.tvl_usd * base * growthMult * maturity * breadth * cat));
   }
 
   function el(tag, attrs) {
@@ -355,8 +359,9 @@
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x ' + m.base_multiple + ' x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.breadth_per_chain + ' x (min(chains, ' + m.breadth_max_chains + ') - 1)) x category )'
+        'implied = round( tvl_usd x comparableMultiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.breadth_per_chain + ' x (min(chains, ' + m.breadth_max_chains + ') - 1)) x category )'
       ),
+      el('p', { class: 'sub', text: 'The comparable multiple is not a chosen constant: it is the median market-cap-to-TVL ratio of the launched protocols in the row\u2019s own category, read off this same snapshot (at least five launched protocols, otherwise the global median over all launched protocols, clamped to 0.05\u20130.65). A dollar of Dex TVL is worth more at launch than a dollar of lending TVL because launched Dexes trade at a higher median multiple than launched lenders do. Each row\u2019s detail view names the multiple it got and where it came from.' }),
       el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Category is 1.08 for trading, lending and yield, 1.05 for RWA and curators, 0.95 for payments and stablecoins, 1.00 otherwise. Wrapped, staked and bridged products are set aside, never ranked: a launch is a token of its own, not another token in a wrapper.' })
     );
   }
@@ -370,7 +375,10 @@
     state.selected = slug;
     writeHash();
     dialog.textContent = '';
-    var steps = farmSteps(row);
+    // Radar-3: the detail view shows the board's own farm plan, the one
+    // board.json carries for this row, instead of recomputing a second
+    // copy in the page. One plan, one source of truth.
+    var steps = (row.farm_steps && row.farm_steps.length) ? row.farm_steps : farmSteps(row);
     dialog.appendChild(el('div', { class: 'detail-head' },
       el('div', null,
         el('span', { class: 'brand-name', text: 'Rank ' + row.rank + ' of ' + DATA.board_size }),
@@ -383,6 +391,7 @@
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
+        el('div', null, el('span', { text: 'Base multiple, ' + (row.base_multiple_source || 'model constant') }), el('b', { class: 'num', text: String(row.base_multiple) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
