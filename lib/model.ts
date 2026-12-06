@@ -1335,6 +1335,21 @@ export interface CalibrationBucket {
   count: number;
 }
 
+/** One odds category group: how the launch odds behave inside one group of protocols. */
+export interface OddsGroup {
+  group: string;
+  n: number;
+  actualRate: number;
+  meanPredicted: number;
+  brier: number;
+  baseline: number;
+  /** Brier skill: 1 - brier / baseline, positive when the model beats the base rate. */
+  skill: number;
+  /** 95% bootstrap interval of the skill (200 fixed-seed resamples inside the group). */
+  skillCiLow: number;
+  skillCiHigh: number;
+}
+
 /** The fitted launch-odds model, with its honest test scores. */
 export interface OddsModel {
   coefficients: number[];
@@ -1351,6 +1366,8 @@ export interface OddsModel {
   /** How many expanding windows the walk-forward stress test ran. */
   walkForwardWindows: number;
   calibration: CalibrationBucket[];
+  /** Brier skill inside each category group, with bootstrap intervals. */
+  heterogeneity: OddsGroup[];
   launchedCount: number;
   totalCount: number;
 }
@@ -1434,6 +1451,44 @@ export function fitLaunchOdds(snapshot: Snapshot): OddsModel {
       count: chunk.length,
     });
   }
+  // Heterogeneity: the same Brier score inside each category group, so
+  // the page can show where the odds work and where they do not. The
+  // skill's interval is a 200-resample fixed-seed bootstrap inside the
+  // group; intervals are per-group, with no adjustment for testing
+  // four groups at once — the page says so.
+  const groupNames = ['Trading / lending', 'RWA / curator', 'Payments / stable', 'Other'];
+  const heterogeneity: OddsGroup[] = [];
+  for (let g = 0; g < 4; g++) {
+    const groupScored = scored.filter((_, i) => oddsCategoryGroup(protocols[i]!.category) === g);
+    const n = groupScored.length;
+    if (n === 0) continue;
+    const actualRate = groupScored.reduce((s, x) => s + x.actual, 0) / n;
+    const meanPredicted = groupScored.reduce((s, x) => s + x.predicted, 0) / n;
+    const brier = groupScored.reduce((s, x) => s + (x.predicted - x.actual) ** 2, 0) / n;
+    const baseline = actualRate * (1 - actualRate);
+    const skill = baseline > 0 ? 1 - brier / baseline : 0;
+    const rng = mulberry32(BOOTSTRAP_SEED + 11 + g);
+    const skills: number[] = [];
+    for (let b = 0; b < 200; b++) {
+      const sample: { predicted: number; actual: number }[] = [];
+      for (let i = 0; i < n; i++) sample.push(groupScored[Math.floor(rng() * n)]!);
+      const rate = sample.reduce((s, x) => s + x.actual, 0) / n;
+      const base = rate * (1 - rate);
+      if (base <= 0) continue;
+      skills.push(1 - sample.reduce((s, x) => s + (x.predicted - x.actual) ** 2, 0) / n / base);
+    }
+    heterogeneity.push({
+      group: groupNames[g]!,
+      n,
+      actualRate: Math.round(actualRate * 1000) / 1000,
+      meanPredicted: Math.round(meanPredicted * 1000) / 1000,
+      brier: Math.round(brier * 1e4) / 1e4,
+      baseline: Math.round(baseline * 1e4) / 1e4,
+      skill: Math.round(skill * 1000) / 1000,
+      skillCiLow: Math.round(percentileOf(skills, 0.025) * 1000) / 1000,
+      skillCiHigh: Math.round(percentileOf(skills, 0.975) * 1000) / 1000,
+    });
+  }
   return {
     coefficients,
     featureMeans: means,
@@ -1448,6 +1503,7 @@ export function fitLaunchOdds(snapshot: Snapshot): OddsModel {
     walkForwardTestSize: wfTestLabels.length,
     walkForwardWindows: wfWindows,
     calibration,
+    heterogeneity,
     launchedCount: labels.reduce((a, b) => a + b, 0),
     totalCount: protocols.length,
   };
@@ -1638,6 +1694,30 @@ function percentileOf(values: number[], f: number): number {
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 
+/**
+ * A paired bootstrap interval for one category's multiplier (starter
+ * miss / full miss): 200 fixed-seed resamples of the category's
+ * leave-one-out error pairs, the median ratio each time, the 2.5th
+ * to 97.5th percentile. The interval is per-category, with no
+ * adjustment for testing nine categories at once — the page says so.
+ */
+function bootstrapRatioCI(fullErrors: number[], starterErrors: number[]): [number, number] {
+  const rng = mulberry32(BOOTSTRAP_SEED + 7);
+  const ratios: number[] = [];
+  for (let b = 0; b < 200; b++) {
+    const f: number[] = [];
+    const s: number[] = [];
+    for (let i = 0; i < fullErrors.length; i++) {
+      const j = Math.floor(rng() * fullErrors.length);
+      f.push(fullErrors[j]!);
+      s.push(starterErrors[j]!);
+    }
+    const fm = medale(f);
+    if (fm > 0) ratios.push(medale(s) / fm);
+  }
+  return [round2(percentileOf(ratios, 0.025)), round2(percentileOf(ratios, 0.975))];
+}
+
 /** One coefficient's held-out tests under the revised rule. */
 export interface CoefficientTest {
   coefficient: string;
@@ -1659,6 +1739,9 @@ export interface CategoryMiss {
   full: number;
   catMedian: number;
   starter: number;
+  /** 95% paired-bootstrap interval of the multiplier (starter miss / full miss), 200 fixed-seed resamples of the category's error pairs. Per-category only: no adjustment for testing nine categories at once. */
+  ciLow: number;
+  ciHigh: number;
 }
 
 /** One expanding walk-forward window of the held-out stress test. */
@@ -1845,12 +1928,15 @@ export function heldOutVerification(snapshot: Snapshot): HeldOut {
   });
   for (const [category, idx] of [...cats.entries()].sort((a, b) => b[1].length - a[1].length)) {
     if (idx.length < COMPARABLE_MIN_COUNT) continue;
+    const ci = bootstrapRatioCI(idx.map((i) => fullErr[i]!), idx.map((i) => startErr[i]!));
     byCategory.push({
       category,
       n: idx.length,
       full: round3(medale(idx.map((i) => fullErr[i]!))),
       catMedian: round3(medale(idx.map((i) => catErr[i]!))),
       starter: round3(medale(idx.map((i) => startErr[i]!))),
+      ciLow: ci[0],
+      ciHigh: ci[1],
     });
   }
   // Expanding-window walk-forward, the stress test: dated launched
