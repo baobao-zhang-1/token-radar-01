@@ -60,25 +60,28 @@ a { color: var(--accent); }
 .brand-name { font-family: var(--font-num); font-size: 13px; letter-spacing: 0.02em; color: var(--muted); }
 .top-meta { display: flex; flex-wrap: wrap; gap: var(--step-3); justify-content: flex-end; color: var(--muted); font-size: 13px; }
 .top-meta span { white-space: nowrap; }
-.lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: var(--step-6); padding: var(--step-6) 0 var(--step-5); }
+.lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: var(--step-6); padding: var(--step-4) 0 var(--step-3); }
+.lede h1 { font-size: 26px; }
 .lede p { color: var(--muted); max-width: 62ch; margin-top: var(--step-2); }
 .facts { display: grid; gap: var(--step-2); align-content: start; border-left: 1px solid var(--border); padding-left: var(--step-5); }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-3); }
 .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 500; color: var(--accent); }
 .fact span { color: var(--muted); font-size: 13px; }
 
-.spot { margin-bottom: var(--step-5); }
-.spot h2 { margin-bottom: var(--step-3); }
-.cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-3); }
+.spot { margin-bottom: var(--step-4); }
+.spot h2 { margin-bottom: var(--step-2); font-size: 17px; }
+/* One row of ten compact cards, so the board table still fits in the
+   first screen: rank, name (ellipsised) and value, nothing else. */
+.cards { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: var(--step-2); }
 .card {
-  display: grid; gap: 2px; text-align: left; padding: var(--step-3) var(--step-4);
+  display: grid; gap: 1px; text-align: left; padding: var(--step-2) var(--step-3);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel);
-  color: var(--ink);
+  color: var(--ink); min-width: 0;
 }
 .card:hover { border-color: var(--accent); }
-.card-rank { font-family: var(--font-num); font-size: 12px; color: var(--accent); }
-.card b { font-size: 15px; }
-.card-value { font-family: var(--font-num); font-size: 14px; color: var(--accent); margin-top: var(--step-1); }
+.card-rank { font-family: var(--font-num); font-size: 11px; color: var(--accent); }
+.card b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-value { font-family: var(--font-num); font-size: 12px; color: var(--accent); }
 
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--step-3); padding: var(--step-4) 0; border-top: 1px solid var(--border); }
 .field { display: grid; gap: var(--step-1); }
@@ -98,7 +101,7 @@ a { color: var(--accent); }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: var(--step-3) var(--step-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+th, td { padding: var(--step-2) var(--step-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 th { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 th button { display: inline-flex; align-items: center; gap: var(--step-1); border: 0; background: none; padding: 0; color: inherit; font: inherit; }
 th button:hover { color: var(--ink); }

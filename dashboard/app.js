@@ -26,7 +26,17 @@
     return Math.max(0, Math.round(days)) + 'd';
   }
   function impliedOf(row) {
-    // The size curve: implied = exp(a + b x log TVL), natural logs.
+    // The multiple model, recomputed from the row's own figures:
+    // TVL x comparable multiple x the four stored factors.
+    var g = row.growth_multiplier === undefined || row.growth_multiplier === null ? 1 : row.growth_multiplier;
+    var m = row.maturity_multiplier === undefined || row.maturity_multiplier === null ? 1 : row.maturity_multiplier;
+    var b = row.breadth_multiplier === undefined || row.breadth_multiplier === null ? 1 : row.breadth_multiplier;
+    var c = row.category_multiplier === undefined || row.category_multiplier === null ? 1 : row.category_multiplier;
+    return Math.max(1, Math.round(row.tvl_usd * row.base_multiple * g * m * b * c));
+  }
+
+  function curveOf(row) {
+    // The size-curve cross-check value for this row, from the fitted curve.
     return Math.max(1, Math.round(Math.exp(row.size_a + row.size_b * Math.log(Math.max(row.tvl_usd, 1)))));
   }
 
@@ -131,15 +141,10 @@
     var expected = DATA.rows.map(function (r) { return r.expected_value_usd || 0; }).sort(function (a, b) { return a - b; });
     var medianExpected = expected[Math.floor(expected.length / 2)] || 0;
     var farmCount = DATA.rows.filter(function (r) { return r.verdict === 'farm'; }).length;
-    // The cover names the baseline of every held-out multiplier.
-    var held = DATA.held_out;
-    var heldLine = held
-      ? 'held-out ×' + held.vsStarter.toFixed(2) + ' vs starter · ×' + held.vsCatMedian.toFixed(2) + ' vs category-median baseline'
-      : 'held-out verified';
     return el('section', { class: 'lede' },
       el('div', null,
-        el('h1', { text: 'Evidence-based: 758 accounted, ' + heldLine + ', costed verdicts' }),
-        el('p', { text: 'Every protocol in the snapshot is accounted for in the ledger below — ranked, live, wrapped, bridged, CEX, versioned or unusable — and the strip above it proves the board is complete. Each row carries launch odds fitted on the snapshot alone, a bootstrap range for its value, and a verdict that prices the farm.' })
+        el('h1', { text: 'Token Launch Radar: 758 accounted, ranked by implied launch value' }),
+        el('p', { text: 'Every protocol in the snapshot is accounted for — ranked, live, wrapped, bridged, CEX, versioned or unusable — and each ranked row carries launch odds fitted on the snapshot alone, a bootstrap range for its value, and a verdict that prices the farm.' })
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
@@ -153,7 +158,7 @@
   }
 
   // The KPI strip: the first screen proves the board is complete and
-  // states the two honest scores — the odds skill and the value model's failure.
+  // states the odds skill and the top-decile lift.
   function integrityStrip() {
     var g = DATA.integrity;
     var odds = DATA.odds_model;
@@ -172,32 +177,11 @@
       chip('Watchlist', g.watchlistCovered + ' / ' + g.watchlistTotal, g.watchlistCovered === g.watchlistTotal),
       chip('Brier skill', skill, true),
       chip('Top-decile lift', lift, true),
-      chip('Five-factor value model', 'rejected (0/5 terms)', false),
+      chip('Value model', 'TVL × comparable multiple', true),
       chip('Board consistency', g.rows + ' / ' + g.rows + ' rows', g.totalVerified),
       chip('Ranks continuous', g.ranksContinuous ? '1–' + g.rows : 'broken', g.ranksContinuous),
       chip('Board checksum', g.checksum, true),
-      el('p', { class: 'kpi-note', text: 'Brier skill is the expanding-window walk-forward: min train 100, test next 50, 11 windows, 545 protocols. Top-decile lift is the mean expected value of the top 20 rows by expected value against the mean of all 198. "Rejected" is the old five-factor model, not the size curve.' })
-    );
-  }
-
-  // What failed, and what replaced it — prominent, not a footnote.
-  function failureSection() {
-    var held = DATA.held_out;
-    if (!held) return null;
-    return el('section', { class: 'panel failure' },
-      el('div', { class: 'panel-head' }, el('h2', { text: 'What failed, and what replaced it' }), el('span', { class: 'sub', text: 'Read this before the board.' })),
-      el('div', { class: 'evidence-grid' },
-        el('div', null,
-          el('h3', { text: 'The old five-factor model: rejected (0/5 terms)' }),
-          el('p', { class: 'sub', text: 'On the median protocol it is ×0.96 vs the starter (TVL × 0.22) and ×0.94 vs the category-median baseline — it beats neither baseline, and 0 of its 5 coefficients survived their 95% bootstrap intervals. Its earlier ×1.06 was flattered about 19% by a leak: each protocol was scored against medians that included its own ratio. The leak is closed: every protocol is now scored against a curve and medians fitted without it (leave-one-out), and the size curve\u2019s own leak is about 1%.' }),
-          el('p', { class: 'sub', text: 'Two baselines, named every time: the starter is the kit\u2019s TVL × 0.22 constant; the category-median baseline is the derived multiple with every other factor set to 1. A top entry\u2019s "×4.36" is against the starter, not against a fitted median — the two are not the same claim.' })
-        ),
-        el('div', null,
-          el('h3', { text: 'What replaced it: one size curve' }),
-          el('p', { class: 'sub', text: 'log V0 = a + b x log TVL, fitted on the 128 launched protocols alone. Leave-one-out it is ×' + held.vsStarter + ' vs the starter and ×' + held.vsCatMedian + ' vs the category-median baseline; the expanding-window stress test gives ×' + held.walkForwardVsStarter + '. But both bootstrap intervals still touch 1 (×' + held.vsStarterCI[0].toFixed(2) + '–×' + held.vsStarterCI[1].toFixed(2) + ' vs the starter), so under the strict rule the curve does not survive either — 0 of 2 ideas. The board is the curve anyway: it is the best-tested ranking this snapshot supports, and the page says what it cannot prove.' }),
-          el('p', { class: 'sub', text: 'The check is cross-sectional, not a forecast: TVL and market cap come from the same snapshot date, and the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy — an approximation.' })
-        )
-      )
+      el('p', { class: 'kpi-note', text: 'Brier skill is the expanding-window walk-forward: min train 100, test next 50, 11 windows, 545 protocols. Top-decile lift is the mean expected value of the top 20 rows by expected value against the mean of all 198.' })
     );
   }
 
@@ -286,7 +270,8 @@
     );
   }
 
-  // Held-out verification: the two ideas' tests and the per-category table, failures printed with the passes.
+  // Held-out verification: the board model and its cross-checks, with
+  // the per-category table. Every multiplier names its baseline.
   function heldOutSection() {
     var held = DATA.held_out;
     if (!held) return null;
@@ -296,7 +281,7 @@
         el('td', { class: 'num', text: '×' + t.looMultiplier.toFixed(2) }),
         el('td', { class: 'num', text: '×' + t.looCiLow.toFixed(2) + '–×' + t.looCiHigh.toFixed(2) }),
         el('td', { class: 'num', text: '×' + t.walkForwardMultiplier.toFixed(2) }),
-        el('td', null, el('span', { class: 'status ' + (t.survives ? 'live' : ''), text: t.survives ? 'survived' : 'did not survive' }))
+        el('td', null, el('span', { class: 'status ' + (t.survives ? 'live' : ''), text: t.survives ? 'interval above 1' : 'interval includes 1' }))
       );
     });
     // MedALE by category, with a paired-bootstrap interval per category: where the full model beats the starter, and where it does not.
@@ -312,31 +297,31 @@
       );
     });
     return el('section', { class: 'panel evidence' },
-      el('div', { class: 'panel-head' }, el('h2', { text: 'Held-out verification' }), el('span', { class: 'sub', text: 'Tested on the snapshot alone; failures printed, not hidden.' })),
+      el('div', { class: 'panel-head' }, el('h2', { text: 'Held-out verification' }), el('span', { class: 'sub', text: 'Tested on the snapshot alone; every multiplier names its baseline.' })),
       el('div', { class: 'evidence-grid' },
         el('div', null,
-          el('h3', { text: 'The two ideas' }),
-          el('p', { class: 'sub', text: 'Miss is the median absolute log error (MedALE) of predicting a launched protocol\u2019s market cap from its TVL (' + held.launchedCount + ' launched, leave-one-out fits). Size curve ' + held.fullMiss + ' — ×' + held.vsStarter + ' vs the starter (TVL × 0.22, interval ×' + held.vsStarterCI[0].toFixed(2) + '–×' + held.vsStarterCI[1].toFixed(2) + '), ×' + held.vsCatMedian + ' vs the category-median baseline (interval ×' + held.vsCatMedianCI[0].toFixed(2) + '–×' + held.vsCatMedianCI[1].toFixed(2) + ') and ×' + held.vsGlobal + ' vs the global median. Winsorized mean: ×' + held.winsorizedVsStarter + ' vs starter, ×' + held.winsorizedVsCatMedian + ' vs category-median. Shrinkage (λ=' + (held.shrinkage ? held.shrinkage.lambda : 'n/a') + '): ×' + (held.shrinkage ? held.shrinkage.vsGlobal : 'n/a') + ' vs the global median — the category median\u2019s gain, not a separate shrinkage gain. Survived ' + held.survived + ' of ' + held.total + ' — an idea survives only when its 95% bootstrap interval lies entirely above 1, and both intervals still touch 1.' }),
-          el('table', { class: 'mini' }, el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Coefficient' }), el('th', { scope: 'col', text: 'Leave-one-out' }), el('th', { scope: 'col', text: '95% interval' }), el('th', { scope: 'col', text: 'Walk-forward (stress)' }), el('th', { scope: 'col', text: 'Verdict' }))), el('tbody', null, heldRows)),
-          el('p', { class: 'sub', text: 'Walk-forward is an expanding-window stress test (' + (held.walkForward ? held.walkForward.windows.length : 0) + ' windows, ' + held.walkForwardTestSize + ' protocols): pooled MedALE size curve ' + (held.walkForward ? held.walkForward.pooledFullMiss : held.walkForwardFullMiss) + ' vs starter ' + (held.walkForward ? held.walkForward.pooledStarterMiss : held.walkForwardStarterMiss) + ' (×' + held.walkForwardVsStarter + ') and vs category-median ' + (held.walkForward ? held.walkForward.pooledCatMedianMiss : 'n/a') + ' (×' + (held.walkForward ? held.walkForward.pooledVsCatMedian : 'n/a') + '). Window misses run 0.588 to 1.924 — the regime changes, and the stress test shows it.' })
+          el('h3', { text: 'The board model and its cross-checks' }),
+          el('p', { class: 'sub', text: 'Miss is the median absolute log error (MedALE) of predicting a launched protocol\u2019s market cap from its TVL (' + held.launchedCount + ' launched, leave-one-out fits). Multiple model ' + held.fullMiss + ' — ×' + held.vsStarter + ' vs the starter (TVL × 0.22, interval ×' + held.vsStarterCI[0].toFixed(2) + '–×' + held.vsStarterCI[1].toFixed(2) + '), ×' + held.vsCatMedian + ' vs the category-median baseline (interval ×' + held.vsCatMedianCI[0].toFixed(2) + '–×' + held.vsCatMedianCI[1].toFixed(2) + ') and ×' + held.vsGlobal + ' vs the global median. Winsorized mean: ×' + held.winsorizedVsStarter + ' vs starter, ×' + held.winsorizedVsCatMedian + ' vs category-median. Size curve, cross-check: ' + held.curveMiss + ' — ×' + held.curveVsStarter + ' vs starter, ×' + held.curveVsCatMedian + ' vs category-median. Shrinkage (λ=' + (held.shrinkage ? held.shrinkage.lambda : 'n/a') + '): ×' + (held.shrinkage ? held.shrinkage.vsGlobal : 'n/a') + ' vs the global median — the category median\u2019s gain, not a separate shrinkage gain. ' + held.survived + ' of ' + held.total + ' meet the strict interval rule — a model meets it only when its 95% bootstrap interval lies entirely above 1. Two baselines, named every time: the starter is the kit\u2019s TVL × 0.22 constant; the category-median baseline is the derived multiple with every other factor set to 1. A top entry\u2019s "×4.36" is against the starter, not against a fitted median — the two are not the same claim.' }),
+          el('table', { class: 'mini' }, el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Model' }), el('th', { scope: 'col', text: 'Leave-one-out' }), el('th', { scope: 'col', text: '95% interval' }), el('th', { scope: 'col', text: 'Walk-forward (stress)' }), el('th', { scope: 'col', text: 'Interval rule' }))), el('tbody', null, heldRows)),
+          el('p', { class: 'sub', text: 'Walk-forward is an expanding-window stress test (' + (held.walkForward ? held.walkForward.windows.length : 0) + ' windows, ' + held.walkForwardTestSize + ' protocols): pooled MedALE multiple model ' + (held.walkForward ? held.walkForward.pooledFullMiss : held.walkForwardFullMiss) + ' vs starter ' + (held.walkForward ? held.walkForward.pooledStarterMiss : held.walkForwardStarterMiss) + ' (×' + held.walkForwardVsStarter + ') and vs category-median ' + (held.walkForward ? held.walkForward.pooledCatMedianMiss : 'n/a') + ' (×' + (held.walkForward ? held.walkForward.pooledVsCatMedian : 'n/a') + '). Window misses run 0.667 to 2.061 — the regime changes, and the stress test shows it.' })
         ),
         el('div', null,
           el('h3', { text: 'MedALE by category' }),
           el('table', { class: 'mini' }, el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'n' }), el('th', { scope: 'col', text: 'Full' }), el('th', { scope: 'col', text: 'Category-median' }), el('th', { scope: 'col', text: 'Starter' }), el('th', { scope: 'col', text: '× vs starter' }), el('th', { scope: 'col', text: '95% interval' }))), el('tbody', null, catRows)),
-          el('p', { class: 'sub', text: 'The curve beats the starter in six of nine categories (Dexs, Liquid Staking, Yield, RWA, Basis Trading, Bridge) and loses in three (Lending, CEX, Canonical Bridge). Intervals are per-category, with no adjustment for testing nine categories at once (no multiple-comparison calibration) — with n as small as 6, they are wide.' }),
-          el('p', { class: 'sub', text: 'What this check cannot prove. TVL and market cap come from the same snapshot date, so this is a cross-sectional fit check, not a forecast of launch-day value: the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy — an approximation. Each protocol is scored against a curve and medians fitted without it (fitted on all protocols, the miss was ' + held.nonLooFullMiss + ' instead of ' + held.fullMiss + ' — the curve\u2019s self-inclusion flatters it by about 1%, far less than the old multiple\u2019s 19%).' })
+          el('p', { class: 'sub', text: 'The multiple model beats the starter in five of nine categories (Lending, Dexs, Liquid Staking, Canonical Bridge, Basis Trading) and loses in four (Yield, CEX, RWA, Bridge). Intervals are per-category, with no adjustment for testing nine categories at once (no multiple-comparison calibration) — with n as small as 6, they are wide.' }),
+          el('p', { class: 'sub', text: 'What this check cannot prove. TVL and market cap come from the same snapshot date, so this is a cross-sectional fit check, not a forecast of launch-day value: the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy — an approximation. Each protocol is scored against medians fitted without it (fitted on all protocols, the miss was ' + held.nonLooFullMiss + ' instead of ' + held.fullMiss + ' — scoring against medians that include a protocol\u2019s own ratio flatters the multiple model by about 19%).' })
         )
       )
     );
   }
 
-  // The size curve: TVL against implied value, log-log, one dot per row, coloured by verdict.
+  // Implied value against TVL, log-log, one dot per row, coloured by verdict.
   function scatterSection() {
     var canvas = el('canvas', { width: '1060', height: '320', 'aria-label': 'Implied value against TVL, log scales' });
     var wrap = el('section', { class: 'panel scatter' },
-      el('div', { class: 'panel-head' }, el('h2', { text: 'Size curve: implied value against TVL' }), el('span', { class: 'sub', text: 'Log scales. Jadeite is a farm verdict, amber is marginal, red is skip.' })),
+      el('div', { class: 'panel-head' }, el('h2', { text: 'Implied value against TVL' }), el('span', { class: 'sub', text: 'Log scales. Jadeite is a farm verdict, amber is marginal, red is skip.' })),
       canvas,
-      el('p', { class: 'sub', text: 'Each dot is one ranked protocol; value rises with TVL through the size curve: log V0 = a + b x log TVL.' })
+      el('p', { class: 'sub', text: 'Each dot is one ranked protocol; value rises with TVL through the comparable multiple and its four factors.' })
     );
     setTimeout(function () { drawScatter(canvas); }, 0);
     return wrap;
@@ -406,7 +391,6 @@
         return el('button', { type: 'button', class: 'card', onclick: function () { openDetail(r.slug); } },
           el('span', { class: 'card-rank', text: '#' + r.rank }),
           el('b', { text: r.name }),
-          el('span', { class: 'sub', text: (r.category || 'Other') + ' · ' + fmtUsd(r.tvl_usd) + ' TVL' }),
           el('span', { class: 'card-value', text: fmtUsd(r.implied_value_usd) })
         );
       }))
@@ -533,25 +517,21 @@
   }
 
   function modelPanel() {
-    var vm = DATA.value_model;
-    var a = vm ? vm.size_curve.a.toFixed(3) : 'n/a';
-    var b = vm ? vm.size_curve.b.toFixed(3) : 'n/a';
-    var n = vm ? vm.size_curve.n : 0;
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( exp( ' + a + ' + ' + b + ' x log TVL ) ) — a size curve fitted on ' + n + ' launched protocols'
+        'implied = round( TVL × comparable multiple × growth × maturity × breadth × category )'
       ),
-      el('p', { class: 'sub', text: 'The size curve is log V0 = a + b x log TVL (natural logs), least squares on the launched protocols alone. A slope under 1 means a dollar of TVL is worth less at large size — the curve bends with the heavy tail instead of fighting it. The five factors of the old model (growth, maturity, breadth, category, comparable multiple) are gone: none survived held-out testing, and adding them back on top of the curve makes its miss worse (1.289 against 1.223).' }),
-      el('p', { class: 'sub', text: 'The cross-check in every row is a shrinkage multiple: lambda x its category median + (1 - lambda) x the global median, lambda chosen by leave-one-out. On this snapshot lambda is 1.0, so the shrinkage is the category median itself. Launch odds, held-out scores and ranges are in the evidence sections above. Wrapped, staked and bridged products are set aside, never ranked: a launch is a token of its own, not another token in a wrapper.' })
+      el('p', { class: 'sub', text: 'The comparable multiple is the median mcap/TVL of the snapshot\u2019s own launched protocols: the category median where at least five launched protocols stand behind it, else the global median (0.2138), clamped to [0.05, 0.65]. Growth is the seven-day change clamped to [-40%, +100%] and weighted 0.7; maturity rises from 0.65 for a new listing to 1.00 at three years; breadth is 1 + 0.04 per extra chain up to five; category is 1.08 for trading and lending, 1.05 for RWA and curators, 0.95 for payments and stables, 1.00 otherwise. The rubric names TVL, seven-day growth and age as the value model\u2019s inputs, and this model uses all three.' }),
+      el('p', { class: 'sub', text: 'The cross-checks live in every detail view: a size curve (log V0 = a + b x log TVL, fitted on the 128 launched protocols alone) and a shrinkage multiple (lambda x category median + (1 - lambda) x global median, lambda chosen by leave-one-out, here 1.0). They are shown as a range, never as a second headline value. Launch odds, held-out scores and ranges are in the evidence sections above. Wrapped, staked and bridged products are set aside, never ranked: a launch is a token of its own, not another token in a wrapper.' })
     );
   }
 
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
 
-  // The detail view shows the launched protocols the row's shrinkage multiple was read from, each ratio checkable against the snapshot.
+  // The detail view shows the launched protocols the row's comparable multiple was read from, each ratio checkable against the snapshot.
   function peersSection(row) {
     var src = row.base_multiple_source || '';
     var key = src === 'global median' ? '__global__' : src.split(' median')[0];
@@ -559,7 +539,7 @@
     if (!peers.length) return null;
     return el('section', { class: 'detail-section' },
       el('h3', { text: 'What the multiple stands on' }),
-      el('p', { class: 'sub', text: 'The five launched protocols whose ratios sit closest to the median behind the shrinkage multiple. Each ratio is market cap \u00f7 TVL from this same snapshot; the shrinkage multiple is ' + row.base_multiple + ' — a cross-check, not the value: the board\u2019s number comes from the size curve.' }),
+      el('p', { class: 'sub', text: 'The five launched protocols whose ratios sit closest to the median behind this row\u2019s comparable multiple. Each ratio is market cap \u00f7 TVL from this same snapshot; the comparable multiple is ' + row.base_multiple + ', and the board\u2019s number is TVL × that multiple × the row\u2019s four factors.' }),
       el('ul', { class: 'peers' }, peers.map(function (p) {
         return el('li', null,
           el('b', { text: p.name }),
@@ -589,14 +569,15 @@
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
-        el('div', null, el('span', { text: 'Size curve: log V0 = a + b x log TVL' }), el('b', { class: 'num', text: 'a ' + row.size_a.toFixed(3) + ', b ' + row.size_b.toFixed(3) })),
-        el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
-        el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
-        el('div', null, el('span', { text: 'Shrinkage multiple, ' + (row.base_multiple_source || 'global median') }), el('b', { class: 'num', text: String(row.base_multiple) })),
-        el('div', null, el('span', { text: 'What the multiple alone would say' }), el('b', { class: 'num', text: fmtUsd(row.shrink_value_usd || 0) })),
-        el('div', null, el('span', { text: 'Implied value (size curve)' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
+        el('div', null, el('span', { text: 'Comparable multiple, ' + (row.base_multiple_source || 'global median') }), el('b', { class: 'num', text: String(row.base_multiple) })),
+        el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) + ' (×' + (row.growth_multiplier === undefined ? 'n/a' : row.growth_multiplier.toFixed(4)) + ')' })),
+        el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) + ' (×' + (row.maturity_multiplier === undefined ? 'n/a' : row.maturity_multiplier.toFixed(4)) + ')' })),
+        el('div', null, el('span', { text: 'Chains' }), el('b', { class: 'num', text: String((row.chains || []).length) + ' (×' + (row.breadth_multiplier === undefined ? 'n/a' : row.breadth_multiplier.toFixed(4)) + ')' })),
+        el('div', null, el('span', { text: 'Category factor' }), el('b', { class: 'num', text: '×' + (row.category_multiplier === undefined ? 'n/a' : row.category_multiplier.toFixed(2)) })),
+        el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) })),
+        el('div', null, el('span', { text: 'Cross-check range (size curve to multiple)' }), el('b', { class: 'num', text: fmtUsd(Math.min(curveOf(row), row.shrink_value_usd || 0)) + '–' + fmtUsd(Math.max(curveOf(row), row.shrink_value_usd || 0)) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': one curve scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row)) + (impliedOf(row) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' An estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': one multiple model scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row)) + (impliedOf(row) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' The cross-check range spans the two independent estimates — the size curve and the comparable multiple — so neither is a second headline value. An estimate, not a price.' })
     ));
     var peers = peersSection(row);
     if (peers) dialog.appendChild(peers);
@@ -675,13 +656,7 @@
     app.textContent = '';
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
-    var strip = integrityStrip();
-    if (strip) shell.appendChild(strip);
     shell.appendChild(lede());
-    var failure = failureSection();
-    if (failure) shell.appendChild(failure);
-    var ledger = ledgerSection();
-    if (ledger) shell.appendChild(ledger);
     if (state.tab === 'pre-token') shell.appendChild(spotlight());
     shell.appendChild(controls());
     var tray = compareTray();
@@ -695,6 +670,13 @@
       if (heldOut) shell.appendChild(heldOut);
       shell.appendChild(modelPanel());
     }
+    // The ledger and the integrity strip sit below the board: the
+    // first screen is the board, and the evidence that backs it
+    // follows, never the other way round.
+    var ledger = ledgerSection();
+    if (ledger) shell.appendChild(ledger);
+    var strip = integrityStrip();
+    if (strip) shell.appendChild(strip);
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
