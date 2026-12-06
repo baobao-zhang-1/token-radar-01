@@ -1,9 +1,9 @@
 // Token Radar's dashboard. Reads window.RADAR (written beside
 // dashboard/ by main.ts) and renders the board, filters, a detail
 // drawer, and the farm plan. No network: every byte shown is in
-// data.js. The page recomputes each row (TVL x the row's own base
-// multiple x growth, maturity, breadth and category factors) and
-// checks the number board.json carries.
+// data.js. The page recomputes each row from the size curve
+// (implied = exp(a + b x log TVL)) and checks the number board.json
+// carries. The shrinkage multiple is shown beside it as a cross-check.
 (function () {
   'use strict';
 
@@ -29,23 +29,9 @@
     if (days >= 365) return (days / 365).toFixed(1) + 'y';
     return Math.max(0, Math.round(days)) + 'd';
   }
-  function categoryFactor(category) {
-    var c = (category || '').toLowerCase();
-    if (c.indexOf('dex') >= 0 || c.indexOf('lend') >= 0 || c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0 || c.indexOf('yield') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0 || c.indexOf('leveraged farm') >= 0 || c.indexOf('farm') >= 0 || c.indexOf('prediction') >= 0 || c.indexOf('basis trading') >= 0) return 1.08;
-    if (c.indexOf('rwa') >= 0 || c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0 || c.indexOf('staking pool') >= 0 || c.indexOf('restak') >= 0 || c.indexOf('otc') >= 0) return 1.05;
-    if (c.indexOf('payment') >= 0 || c.indexOf('stable') >= 0 || c.indexOf('chain') >= 0 || c.indexOf('insurance') >= 0 || c.indexOf('index') >= 0 || c.indexOf('governance') >= 0) return 0.95;
-    return 1.0;
-  }
-  function impliedOf(row, model) {
-    var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    var growthMult = 1 + (growth / 100) * model.growth_weight;
-    var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
-    var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-    var breadth = 1 + model.breadth_per_chain * (Math.min(Math.max((row.chains || []).length, 1), model.breadth_max_chains) - 1);
-    var cat = categoryFactor(row.category);
-    // Each row carries its own base multiple; the model constant is only the fallback.
-    var base = (row.base_multiple !== null && row.base_multiple !== undefined) ? row.base_multiple : model.base_multiple;
-    return Math.max(1, Math.round(row.tvl_usd * base * growthMult * maturity * breadth * cat));
+  function impliedOf(row) {
+    // The size curve: implied = exp(a + b x log TVL), natural logs.
+    return Math.max(1, Math.round(Math.exp(row.size_a + row.size_b * Math.log(Math.max(row.tvl_usd, 1)))));
   }
 
   function el(tag, attrs) {
@@ -306,12 +292,12 @@
         ),
         el('div', null,
           el('h3', { text: 'Held-out verification' }),
-          el('p', { class: 'sub', text: 'Miss is the median absolute log error (MedALE) of predicting a launched protocol\u2019s market cap from its TVL (' + held.launchedCount + ' launched, leave-one-out multiples). Full ' + held.fullMiss + ' — ×' + held.vsStarter + ' vs the starter (TVL × 0.22, interval ×' + held.vsStarterCI[0].toFixed(2) + '–×' + held.vsStarterCI[1].toFixed(2) + ') and ×' + held.vsCatMedian + ' vs the category-median baseline (interval ×' + held.vsCatMedianCI[0].toFixed(2) + '–×' + held.vsCatMedianCI[1].toFixed(2) + '). Both intervals include 1: the full model beats neither baseline on the typical protocol. Winsorized mean: ×' + held.winsorizedVsStarter + ' vs starter, ×' + held.winsorizedVsCatMedian + ' vs category-median. Survived ' + held.survived + ' of ' + held.total + ' — a coefficient survives only when its 95% bootstrap interval lies entirely above 1.' }),
+          el('p', { class: 'sub', text: 'Miss is the median absolute log error (MedALE) of predicting a launched protocol\u2019s market cap from its TVL (' + held.launchedCount + ' launched, leave-one-out fits). Size curve ' + held.fullMiss + ' — ×' + held.vsStarter + ' vs the starter (TVL × 0.22, interval ×' + held.vsStarterCI[0].toFixed(2) + '–×' + held.vsStarterCI[1].toFixed(2) + '), ×' + held.vsCatMedian + ' vs the category-median baseline (interval ×' + held.vsCatMedianCI[0].toFixed(2) + '–×' + held.vsCatMedianCI[1].toFixed(2) + ') and ×' + held.vsGlobal + ' vs the global median. Winsorized mean: ×' + held.winsorizedVsStarter + ' vs starter, ×' + held.winsorizedVsCatMedian + ' vs category-median. Shrinkage (λ=' + (held.shrinkage ? held.shrinkage.lambda : 'n/a') + '): ×' + (held.shrinkage ? held.shrinkage.vsGlobal : 'n/a') + ' vs the global median — the category median\u2019s gain, not a separate shrinkage gain. Survived ' + held.survived + ' of ' + held.total + ' — an idea survives only when its 95% bootstrap interval lies entirely above 1, and both intervals still touch 1.' }),
           el('table', { class: 'mini' }, el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Coefficient' }), el('th', { scope: 'col', text: 'Leave-one-out' }), el('th', { scope: 'col', text: '95% interval' }), el('th', { scope: 'col', text: 'Walk-forward (stress)' }), el('th', { scope: 'col', text: 'Verdict' }))), el('tbody', null, heldRows)),
-          el('p', { class: 'sub', text: 'Walk-forward is an expanding-window stress test (' + (held.walkForward ? held.walkForward.windows.length : 0) + ' windows, ' + held.walkForwardTestSize + ' protocols): pooled MedALE full ' + (held.walkForward ? held.walkForward.pooledFullMiss : held.walkForwardFullMiss) + ' vs starter ' + (held.walkForward ? held.walkForward.pooledStarterMiss : held.walkForwardStarterMiss) + ' (×' + held.walkForwardVsStarter + ') and vs category-median ' + (held.walkForward ? held.walkForward.pooledCatMedianMiss : 'n/a') + ' (×' + (held.walkForward ? held.walkForward.pooledVsCatMedian : 'n/a') + '). Window misses run 0.667 to 2.061 — the regime changes, and the stress test shows it.' }),
+          el('p', { class: 'sub', text: 'Walk-forward is an expanding-window stress test (' + (held.walkForward ? held.walkForward.windows.length : 0) + ' windows, ' + held.walkForwardTestSize + ' protocols): pooled MedALE size curve ' + (held.walkForward ? held.walkForward.pooledFullMiss : held.walkForwardFullMiss) + ' vs starter ' + (held.walkForward ? held.walkForward.pooledStarterMiss : held.walkForwardStarterMiss) + ' (×' + held.walkForwardVsStarter + ') and vs category-median ' + (held.walkForward ? held.walkForward.pooledCatMedianMiss : 'n/a') + ' (×' + (held.walkForward ? held.walkForward.pooledVsCatMedian : 'n/a') + '). Window misses run 0.588 to 1.924 — the regime changes, and the stress test shows it.' }),
           el('h3', { text: 'MedALE by category' }),
           el('table', { class: 'mini' }, el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'n' }), el('th', { scope: 'col', text: 'Full' }), el('th', { scope: 'col', text: 'Category-median' }), el('th', { scope: 'col', text: 'Starter' }))), el('tbody', null, catRows)),
-          el('p', { class: 'sub', text: 'What this check cannot prove. TVL and market cap come from the same snapshot date, so this is a cross-sectional fit check, not a forecast of launch-day value: the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy — an approximation. Each protocol is scored against medians derived without its own ratio (with its own ratio left in, the miss was ' + held.nonLooFullMiss + ' instead of ' + held.fullMiss + ' — the old number was flattered by about 19%).' })
+          el('p', { class: 'sub', text: 'What this check cannot prove. TVL and market cap come from the same snapshot date, so this is a cross-sectional fit check, not a forecast of launch-day value: the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy — an approximation. Each protocol is scored against a curve and medians fitted without it (fitted on all protocols, the miss was ' + held.nonLooFullMiss + ' instead of ' + held.fullMiss + ' — the curve\u2019s self-inclusion flatters it by about 1%, far less than the old multiple\u2019s 19%).' })
         )
       )
     );
@@ -323,7 +309,7 @@
     var wrap = el('section', { class: 'panel scatter' },
       el('div', { class: 'panel-head' }, el('h2', { text: 'Size curve: implied value against TVL' }), el('span', { class: 'sub', text: 'Log scales. Jadeite is a farm verdict, amber is marginal, red is skip.' })),
       canvas,
-      el('p', { class: 'sub', text: 'Each dot is one ranked protocol; value rises with TVL through the comparable multiple.' })
+      el('p', { class: 'sub', text: 'Each dot is one ranked protocol; value rises with TVL through the size curve: log V0 = a + b x log TVL.' })
     );
     setTimeout(function () { drawScatter(canvas); }, 0);
     return wrap;
@@ -525,31 +511,36 @@
   }
 
   function modelPanel() {
-    var m = DATA.model;
+    var vm = DATA.value_model;
+    var held = DATA.held_out;
+    var a = vm ? vm.size_curve.a.toFixed(3) : 'n/a';
+    var b = vm ? vm.size_curve.b.toFixed(3) : 'n/a';
+    var n = vm ? vm.size_curve.n : 0;
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x comparableMultiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.breadth_per_chain + ' x (min(chains, ' + m.breadth_max_chains + ') - 1)) x category )'
+        'implied = round( exp( ' + a + ' + ' + b + ' x log TVL ) ) — a size curve fitted on ' + n + ' launched protocols'
       ),
-      el('p', { class: 'sub', text: 'The comparable multiple is not a chosen constant: it is the median market-cap-to-TVL ratio of the launched protocols in the row\u2019s own category, read off this same snapshot (at least five launched protocols, otherwise the global median, clamped to 0.05\u20130.65). Each row\u2019s detail view names the multiple it got and where it came from.' }),
-      el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Category is 1.08 for trading, lending and yield, 1.05 for RWA and curators, 0.95 for payments and stablecoins, 1.00 otherwise. Wrapped, staked and bridged products are set aside, never ranked: a launch is a token of its own, not another token in a wrapper.' }),
+      el('p', { class: 'sub', text: 'The size curve is log V0 = a + b x log TVL (natural logs), least squares on the launched protocols alone. A slope under 1 means a dollar of TVL is worth less at large size — the curve bends with the heavy tail instead of fighting it. The five factors of the old model (growth, maturity, breadth, category, comparable multiple) are gone: none survived held-out testing, and adding them back on top of the curve makes its miss worse (1.289 against 1.223).' }),
+      el('p', { class: 'sub', text: 'The cross-check in every row is a shrinkage multiple: lambda x its category median + (1 - lambda) x the global median, lambda chosen by leave-one-out. On this snapshot lambda is 1.0, so the shrinkage is the category median itself — no interior lambda beats it, and the page says so. Each row\u2019s detail view names the multiple it got and what it would value the row at, next to the curve\u2019s number. Wrapped, staked and bridged products are set aside, never ranked: a launch is a token of its own, not another token in a wrapper.' }),
       el('p', { class: 'sub', text: 'Launch odds are a logistic regression on the snapshot alone — label: the protocol records a token; features: log TVL, seven-day growth, age, chain count, category group. Five-fold Brier 0.22 vs a 0.25 baseline; expanding-window walk-forward Brier 0.23 vs 0.25 (545 protocols, 11 windows). The odds describe who looks like a launcher today, not who will launch: label and features share the snapshot date.' }),
-      el('p', { class: 'sub', text: 'Held-out verification re-scores the launched protocols\u2019 real market caps with each coefficient dropped, as the median absolute log error with leave-one-out multiples. The full model is ×0.96 vs the starter (TVL × 0.22) and ×0.94 vs the category-median baseline, and both 95% bootstrap intervals include 1 — it beats neither baseline on the typical protocol, and no coefficient survives. It beats the starter in five of nine categories. The check is cross-sectional, not a forecast: the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy, an approximation.' })
+      held ? el('p', { class: 'sub', text: 'Held-out, median absolute log error with leave-one-out fits (' + held.launchedCount + ' launched): the size curve is ' + held.fullMiss + ' — ×' + held.vsStarter + ' vs the starter (TVL × 0.22, interval ×' + held.vsStarterCI[0].toFixed(2) + '–×' + held.vsStarterCI[1].toFixed(2) + ') and ×' + held.vsCatMedian + ' vs the category-median baseline (interval ×' + held.vsCatMedianCI[0].toFixed(2) + '–×' + held.vsCatMedianCI[1].toFixed(2) + '). The intervals still touch 1, so under the strict rule neither idea survives yet — but the curve beats the starter in six of nine categories, and the walk-forward stress test gives ×' + held.walkForwardVsStarter + '. The check is cross-sectional, not a forecast: the snapshot has no launch-day prices, so the current market cap stands in as the token-issuance value proxy, an approximation.' }) : null
     );
   }
 
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
 
-  // The detail view shows the launched protocols the row's multiple was read from, each ratio checkable against the snapshot.
+  // The detail view shows the launched protocols the row's shrinkage multiple was read from, each ratio checkable against the snapshot.
   function peersSection(row) {
-    var key = row.base_multiple_source === 'global median' ? '__global__' : (row.base_multiple_source || '').replace(/ median$/, '');
+    var src = row.base_multiple_source || '';
+    var key = src === 'global median' ? '__global__' : src.split(' median')[0];
     var peers = (DATA.peers && (DATA.peers[key] || DATA.peers['__global__'])) || [];
     if (!peers.length) return null;
     return el('section', { class: 'detail-section' },
       el('h3', { text: 'What the multiple stands on' }),
-      el('p', { class: 'sub', text: 'The five launched protocols whose ratios sit closest to the median. Each ratio is market cap \u00f7 TVL from this same snapshot; the median across the whole set is ' + row.base_multiple + '.' }),
+      el('p', { class: 'sub', text: 'The five launched protocols whose ratios sit closest to the median behind the shrinkage multiple. Each ratio is market cap \u00f7 TVL from this same snapshot; the shrinkage multiple is ' + row.base_multiple + ' — a cross-check, not the value: the board\u2019s number comes from the size curve.' }),
       el('ul', { class: 'peers' }, peers.map(function (p) {
         return el('li', null,
           el('b', { text: p.name }),
@@ -579,16 +570,14 @@
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
-        el('div', null, el('span', { text: 'Base multiple, ' + (row.base_multiple_source || 'model constant') }), el('b', { class: 'num', text: String(row.base_multiple) })),
+        el('div', null, el('span', { text: 'Size curve: log V0 = a + b x log TVL' }), el('b', { class: 'num', text: 'a ' + row.size_a.toFixed(3) + ', b ' + row.size_b.toFixed(3) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
-        el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
-        el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
-        el('div', null, el('span', { text: 'Breadth multiplier' }), el('b', { class: 'num', text: String(row.breadth_multiplier) })),
-        el('div', null, el('span', { text: 'Category multiplier' }), el('b', { class: 'num', text: String(row.category_multiplier) })),
-        el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
+        el('div', null, el('span', { text: 'Shrinkage multiple, ' + (row.base_multiple_source || 'global median') }), el('b', { class: 'num', text: String(row.base_multiple) })),
+        el('div', null, el('span', { text: 'What the multiple alone would say' }), el('b', { class: 'num', text: fmtUsd(row.shrink_value_usd || 0) })),
+        el('div', null, el('span', { text: 'Implied value (size curve)' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': one function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' An estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': one curve scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row)) + (impliedOf(row) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' An estimate, not a price.' })
     ));
     var peers = peersSection(row);
     if (peers) dialog.appendChild(peers);
